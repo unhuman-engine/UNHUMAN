@@ -295,16 +295,20 @@ void UpdateSensors(Scene& scene, float dt)
         joint.RuntimeHasPosition = true;
     }
 
-    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
-    if (bodies == nullptr)
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    if (world == nullptr)
         return;
+    // After the step, on the main thread: nothing else touches the bodies, so
+    // they are read without locks.
+    const JPH::BodyInterface& bodies = world->GetBodyInterfaceNoLock();
     auto rigid = registry.view<RigidBody3DComponent>();
     for (auto entity : rigid)
     {
         RigidBody3DComponent& rb = rigid.get<RigidBody3DComponent>(entity);
-        if (rb.RuntimeBodyID == kNoBody)
+        // A static body never moves: its acceleration stays the zero it starts at.
+        if (rb.RuntimeBodyID == kNoBody || rb.Type == RigidBody3DComponent::BodyType::Static)
             continue;
-        const glm::vec3 velocity = ToGlm(bodies->GetLinearVelocity(JPH::BodyID(rb.RuntimeBodyID)));
+        const glm::vec3 velocity = ToGlm(bodies.GetLinearVelocity(JPH::BodyID(rb.RuntimeBodyID)));
         rb.RuntimeLinearAcceleration =
             rb.RuntimeHasPreviousVelocity ? (velocity - rb.RuntimePreviousVelocity) / dt : glm::vec3(0.0f);
         rb.RuntimePreviousVelocity = velocity;

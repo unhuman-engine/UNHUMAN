@@ -31,6 +31,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
 #include "UHE/Scene/Terrain.h"
 
 namespace UHE
@@ -1645,16 +1646,19 @@ void Scene::StepSimulation()
     FlushPendingCollapses();
     FlushPendingModelOps();
 
-    // The pose before this tick, for render interpolation. Only bodies move
-    // between ticks without the user asking; everything else draws as is.
+    // The pose before this tick, for render interpolation. Only bodies the
+    // simulation moves change between ticks without the user asking; static
+    // ones, and everything else, draw as they are.
     m_PreviousTickPose.clear();
     {
         auto bodies2d = m_registry.view<TransformComponent, RigidBody2DComponent>();
         for (auto entity : bodies2d)
-            m_PreviousTickPose.emplace(entity, bodies2d.get<TransformComponent>(entity));
+            if (bodies2d.get<RigidBody2DComponent>(entity).Type != RigidBody2DComponent::BodyType::Static)
+                m_PreviousTickPose.emplace_back(entity, bodies2d.get<TransformComponent>(entity));
         auto bodies3d = m_registry.view<TransformComponent, RigidBody3DComponent>();
         for (auto entity : bodies3d)
-            m_PreviousTickPose.emplace(entity, bodies3d.get<TransformComponent>(entity));
+            if (bodies3d.get<RigidBody3DComponent>(entity).Type != RigidBody3DComponent::BodyType::Static)
+                m_PreviousTickPose.emplace_back(entity, bodies3d.get<TransformComponent>(entity));
     }
 
     m_registry.view<NativeScriptComponent>().each(
@@ -1700,26 +1704,35 @@ void Scene::StepSimulation()
     // 3D Physics Jolt
     m_PhysicsSystem3D.Update(dt);
     Physics::UpdateSensors(*this, dt.GetSeconds());
-    if (JPH::BodyInterface* bodyInterface = m_PhysicsSystem3D.GetBodyInterface())
+    if (JPH::PhysicsSystem* world = m_PhysicsSystem3D.GetJoltPhysicsSystem())
     {
-        auto view3d = m_registry.view<TransformComponent, RigidBody3DComponent>();
-        for (auto entity : view3d)
+        // Only awake bodies moved this tick: walking Jolt's active list instead
+        // of every rigid body keeps a world of static or sleeping scenery cheap.
+        // The step is over and its jobs are done, so the bodies are read
+        // without locks.
+        const JPH::BodyInterface& bodies = world->GetBodyInterfaceNoLock();
+        const JPH::BodyID* active = world->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+        const u32 activeCount = world->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+        for (u32 i = 0; i < activeCount; ++i)
         {
-            auto [transform, rb3d] = view3d.get<TransformComponent, RigidBody3DComponent>(entity);
-
-            if (rb3d.RuntimeBodyID == 0xFFFFFFFF)
+            const JPH::BodyID bodyID = active[i];
+            // The body names its entity (OnRuntimeStart); a body whose entity
+            // or component went away since does not move anything.
+            const auto entity = static_cast<entt::entity>(static_cast<u32>(bodies.GetUserData(bodyID)));
+            if (!m_registry.valid(entity))
+                continue;
+            const auto* rb3d = m_registry.try_get<RigidBody3DComponent>(entity);
+            auto* transform = m_registry.try_get<TransformComponent>(entity);
+            if (rb3d == nullptr || transform == nullptr || rb3d->RuntimeBodyID != bodyID.GetIndexAndSequenceNumber())
                 continue;
 
-            JPH::BodyID bodyID(rb3d.RuntimeBodyID);
-            if (!bodyInterface->IsActive(bodyID))
-                continue;
-
-            JPH::Vec3 position = bodyInterface->GetPosition(bodyID);
-            JPH::Quat rotation = bodyInterface->GetRotation(bodyID);
-
-            transform.Translation = glm::vec3(position.GetX(), position.GetY(), position.GetZ());
+            JPH::RVec3 position;
+            JPH::Quat rotation;
+            bodies.GetPositionAndRotation(bodyID, position, rotation);
+            transform->Translation = glm::vec3(position.GetX(), position.GetY(), position.GetZ());
             // glm::quat constructor is (w, x, y, z)
-            transform.Rotation = glm::eulerAngles(glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()));
+            transform->Rotation =
+                glm::eulerAngles(glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()));
         }
     }
 

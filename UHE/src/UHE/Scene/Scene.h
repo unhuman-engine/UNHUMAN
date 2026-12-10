@@ -325,9 +325,11 @@ private:
 
     // Issue #49: simulated time, decoupled from the render delta.
     SimulationClock m_SimulationClock;
-    // Local transforms of physics-driven entities as they were before the most
-    // recent tick; rendering blends from these to the current ones.
-    std::unordered_map<entt::entity, TransformComponent> m_PreviousTickPose;
+    // Local transforms of the entities the simulation moves (2D and 3D bodies
+    // that are not static) as they were before the most recent tick; rendering
+    // blends from these to the current ones. Refilled every tick into the same
+    // storage, so a tick allocates nothing for it.
+    std::vector<std::pair<entt::entity, TransformComponent>> m_PreviousTickPose;
     // False after a manual StepSimulation(): the user asked to see exactly
     // that tick, not a blend toward it.
     bool m_InterpolateRender = false;
