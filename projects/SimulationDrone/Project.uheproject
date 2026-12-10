@@ -1,4 +1,10 @@
 Project:
   Name: SimulationDrone
   EngineVersion: "0.1"
-  StartScene: ""
+  StartScene: "Assets/Scenes/GateRun.unhuman"
+  Window:
+    Title: Drone Lab
+    Width: 1600
+    Height: 900
+    Mode: Windowed
+    VSync: true

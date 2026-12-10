@@ -1,19 +1,41 @@
 # SimulationDrone assets
 
-Everything this project loads lives under this folder. Opening the project mounts
-it as `game:`, so scenes, models and shaders are referenced with project-relative
-paths (for example `Models/drone.glb`) instead of absolute ones.
+A quadrotor racing a gate course, flown by a controller written in Lua.
 
-Suggested layout:
+Generate the assets after a fresh clone (they are not tracked):
 
 ```
-Assets/
-  Scenes/     *.unhuman scene files
-  Models/     drone meshes (glTF/GLB)
-  Textures/   materials
-  Environments/
+python3 projects/SimulationDrone/Tools/generate_drone_scene.py
 ```
 
-Save scenes here with File > Save Scene As... (the dialog opens in this folder),
-then point the project at one of them with `StartScene: Assets/Scenes/Main.unhuman`
-in `Project.uheproject` so the editor reopens it automatically.
+Then open the project in the editor and press Play.
+
+## What happens
+
+The drone takes off from its pad, then flies through eight gates in order,
+lap after lap. `Scripts/Autopilot.lua` only sets the four motor thrusts; the
+physics engine works out the motion, so a too-sharp turn really does swing
+wide and a motor that saturates really does cost height.
+
+- **M**, or the button at the bottom right, switches between the autopilot
+  and manual flight.
+- Manual: **W/S** forward and back, **A/D** sideways, **Q/E** turn,
+  **Space/Ctrl** climb and descend. The sticks command a velocity, so the
+  drone levels out when you let go.
+- The HUD shows the next gate, lap and best lap times, speed, the height
+  over the ground (a downward ray), the nearest obstacle seen by a
+  16-beam LiDAR ring, and the four motor outputs.
+- The cyan beacon hangs over the gate the autopilot is heading for.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Scenes/GateRun.unhuman` | The course, the drone, the camera and the HUD |
+| `Scripts/Autopilot.lua` | Flight controller, motor mixer, sensors and HUD readouts |
+| `Scripts/ChaseCamera.lua` | The camera that follows the drone |
+| `Models/*.gltf` | Simple solid-colour meshes the scene is built from |
+
+The sources live in `Tools/`: change the `COURSE` list in
+`generate_drone_scene.py`, or the scripts in `Tools/scripts/`, and run the
+generator again. It overwrites everything here.
