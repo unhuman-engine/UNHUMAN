@@ -21,7 +21,7 @@ What a script is given, and what happens around it:
 | Lifecycle | `OnCreate(self)`, `OnUpdate(self, dt)`, `OnDestroy(self)` | Driven from `Scene::OnUpdateEditorSimulation` / `OnUpdateRuntimeSimulation` |
 | `self` | a table per instance | Keeps the script's own fields; carries the entity methods through a shared metatable |
 | Entity API | `GetName`/`SetName`, `GetPosition`/`SetPosition`/`Translate`, `GetRotation`/`SetRotation`, `GetScale`/`SetScale`, `GetID`, `IsValid`, `Destroy`, `Spawn`, `Find` | Every call re-resolves the entity through the registry, so a destroyed entity answers "invalid" instead of reading freed memory |
-| Rigid bodies | `HasRigidBody`, `Get`/`SetLinearVelocity`, `Get`/`SetAngularVelocity`, `ApplyForce` | What makes a script a controller rather than a cutscene |
+| Rigid bodies | `HasRigidBody`, `Get`/`SetLinearVelocity`, `Get`/`SetAngularVelocity`, `ApplyForce`, `ApplyTorque` | What makes a script a controller rather than a cutscene. Force and torque are world-space and act for one tick |
 | Engine API | `Log.{info,warn,error}`, `Input.IsKeyPressed`, `Input.IsMouseButtonPressed`, `Input.GetMousePosition` | Input checks for a window first, so a headless run answers `false` instead of asking GLFW about a null context |
 | Hot reload | `ScriptEngine::Tick` | Source mtimes polled four times a second from the scene step; an edit recompiles and re-runs `OnCreate`. The editor and the sandbox enable it, **File > Reload Scripts** forces it |
 | Editor view | `Editor/src/Panel/ScriptsPanel.{h,cpp}` | One row per attached script, fed by `ScriptEngine::Instances(Scene&)`; `ReloadEntity` backs the per-row Reload button |

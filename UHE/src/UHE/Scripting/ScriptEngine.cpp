@@ -1132,6 +1132,23 @@ void BindApi(ScriptEngine::Impl& impl)
                              bodies->ActivateBody(bodyId);
                              bodies->AddForce(bodyId, ToJolt(glm::vec3(x, y, z)));
                          });
+    // World-space torque in N·m for this tick, like ApplyForce: what a flight
+    // controller or a reaction wheel needs to turn a body without teleporting
+    // its spin with SetAngularVelocity.
+    methods.set_function("ApplyTorque",
+                         [&impl](sol::table self, float x, float y, float z)
+                         {
+                             Scene* scene = nullptr;
+                             entt::entity handle = entt::null;
+                             if (!ResolveEntity(impl, self, scene, handle))
+                                 return;
+                             JPH::BodyID bodyId;
+                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
+                             if (bodies == nullptr)
+                                 return;
+                             bodies->ActivateBody(bodyId);
+                             bodies->AddTorque(bodyId, ToJolt(glm::vec3(x, y, z)));
+                         });
 
     // ── joints and sensors (robot simulation, issue #69) ────────────────────
     // A joint is driven and read through the entity that carries it; the

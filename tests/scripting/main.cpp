@@ -476,6 +476,53 @@ end
         check(engine.ErroredInstanceCount() == 0, "nothing errored");
     }
 
+    section("torque from a script");
+    {
+        // A ball of known inertia floating with no gravity: a constant torque
+        // spins it up at tau / I, the way a flight controller turns a drone.
+        const std::string script = WriteScript("torque.lua", R"(
+function OnCreate(self)
+    self.ticks = 0
+end
+
+function OnUpdate(self, dt)
+    self.ticks = self.ticks + 1
+    if self.ticks <= 120 then
+        self:ApplyTorque(0, 0.5, 0)
+    elseif self.ticks == 121 and self:HasRigidBody() then
+        local spin = self:GetAngularVelocity()
+        Find("Report"):SetText(string.format("%.4f %.4f %.4f", spin.x, spin.y, spin.z))
+    end
+end
+)");
+        Ref<Scene> scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().Gravity = {0.0f, 0.0f, 0.0f};
+        Entity ball = SpawnScripted(*scene, "Ball", script);
+        auto& rb = ball.AddComponent<RigidBody3DComponent>();
+        rb.Type = RigidBody3DComponent::BodyType::Dynamic;
+        rb.Mass = 1.0f;
+        rb.AngularDamping = 0.0f;
+        ball.AddComponent<SphereCollider3DComponent>().Radius = 0.5f;
+        SpawnScripted(*scene, "Marker", script); // no body: ApplyTorque does nothing
+        Entity report = scene->CreateEntity("Report");
+        report.AddComponent<UITextComponent>();
+
+        Start(*scene);
+        Step(*scene, 1.0f / 120.0f, 122);
+        const std::string text = report.GetComponent<UITextComponent>().Text;
+        std::cout << "  spin after 1 s: " << text << "\n";
+        // A solid sphere: I = 2/5 m r^2 = 0.1 kg m^2, so one second of 0.5 N m is 5 rad/s.
+        float x = NAN, y = NAN, z = NAN;
+        std::istringstream fields(text);
+        const bool parsed = static_cast<bool>(fields >> x >> y >> z);
+        check(parsed && std::abs(y - 5.0f) < 0.05f && std::abs(x) < 1e-3f && std::abs(z) < 1e-3f,
+              "ApplyTorque spins a body up at tau / I about the axis it names");
+        check(PositionOf(*scene, "Ball") == glm::vec3(0.0f), "a torque alone does not move the body");
+        ScriptEngine::Get().OnSceneStop(*scene);
+        scene->OnRuntimeStop();
+        check(engine.ErroredInstanceCount() == 0, "the call on an entity without a body did not error");
+    }
+
     section("camera far plane across save and load");
     {
         // A camera whose two far planes are equal on purpose keeps them after
