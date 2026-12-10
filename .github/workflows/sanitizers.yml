@@ -59,11 +59,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y vulkan-sdk
 
+      # --mujoco: the optional MuJoCo backend's unit test runs under the sanitizers too.
       - name: Run Setup Script (download Slang etc.)
-        run: python script/Setup.py
+        run: python script/Setup.py --mujoco
 
       - name: Configure CMake (${{ matrix.sanitizer }})
-        run: cmake --preset sanitizer -DUHE_SANITIZER=${{ matrix.sanitizer }} -DVG_PROFILE=OFF
+        run: cmake --preset sanitizer -DUHE_SANITIZER=${{ matrix.sanitizer }} -DVG_PROFILE=OFF -DUHE_MUJOCO=ON
 
       - name: Build
         run: cmake --build --preset sanitizer --parallel

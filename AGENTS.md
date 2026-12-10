@@ -175,6 +175,13 @@ here. Follow them; if a rule is wrong, change it here first.
   walks the transform tree now (`GetWorldSpaceTransformMatrix`) because the
   render cache is a frame behind. That keeps a run reproducible tick for tick,
   which `tests/scene` checks bit-for-bit.
+- **MuJoCo is optional and stays out of libUHE.** `uhe_mujoco`
+  (`UHE/src/UHE/Physics/MuJoCo`, built with `-DUHE_MUJOCO=ON` after
+  `script/Setup.py --mujoco`) is its own library, like the texture cook's
+  encoder: the engine glob excludes that folder, and MuJoCo's headers stay
+  private to it because its include folder ships its own `imgui.h`. It
+  converts at the boundary, MuJoCo's Z-up `(x, y, z)` to the engine's
+  `(x, z, -y)`; never hand MuJoCo-space values to engine code.
 
 ## Scripting is a consumer of the engine
 

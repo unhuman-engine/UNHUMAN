@@ -34,6 +34,17 @@ cmake --build build -j4
 
 The executables (`UHE_EDITOR`, `Sandbox`) land in `bin/`.
 
+## Optional: MuJoCo physics backend
+
+For articulated robots, MuJoCo can be built in as a separate library (`uhe_mujoco`); the editor and exported games never need it.
+
+```bash
+python script/Setup.py --mujoco
+cmake -B build -DUHE_MUJOCO=ON
+cmake --build build --target mujoco_test
+ctest --test-dir build -R mujoco
+```
+
 ## Dependencies
 
-Do not commit heavy binaries. A new dependency is a download URL in the `DEPENDENCIES` dictionary of `script/Setup.py`.
+Do not commit heavy binaries. A new dependency is a download URL in the `DEPENDENCIES` dictionary of `script/Setup.py`, or in `OPTIONAL_DEPENDENCIES` when only an opt-in build needs it (fetched with a flag, as `--mujoco` is).

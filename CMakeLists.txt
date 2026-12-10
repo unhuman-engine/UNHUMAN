@@ -30,6 +30,9 @@ option(VG_PROFILE "Enable Tracy profiling" ON)
 # See tests/CMakeLists.txt; CI rollout in docs/architecture/ci-cd.md §"Test infrastructure".
 option(UHE_TESTS "Build UHE unit tests and register them with CTest" ON)
 option(UHE_FUZZ "Build the libFuzzer targets in tests/fuzz (Clang; see the fuzz preset)" OFF)
+# The optional MuJoCo physics backend for articulated robots: the uhe_mujoco
+# library and its test (UHE/CMakeLists.txt). Needs `python script/Setup.py --mujoco`.
+option(UHE_MUJOCO "Build the MuJoCo physics backend (uhe_mujoco) and its tests" OFF)
 
 # ---------------------------------------------------------------------------
 # Sanitizer support (GCC / Clang) - one flag to pick them all:

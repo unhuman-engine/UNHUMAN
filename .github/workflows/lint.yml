@@ -87,8 +87,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y vulkan-sdk
 
+      # --mujoco and UHE_MUJOCO: the MuJoCo backend's sources are only in the
+      # compile commands when it is built, and clang-tidy needs them there.
       - name: Run Setup Script (download Slang etc.)
-        run: python script/Setup.py
+        run: python script/Setup.py --mujoco
 
       - name: Install clang-tidy
         run: pip install clang-tidy==22.1.8
@@ -102,6 +104,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
           -DVG_PROFILE=OFF
+          -DUHE_MUJOCO=ON
 
       # Findings are limited to changed lines. bugprone-* are errors (see
       # .clang-tidy for the few that are disabled and why); performance-* and

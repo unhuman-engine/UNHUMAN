@@ -10,6 +10,9 @@ file(GLOB_RECURSE UHE_SOURCES CONFIGURE_DEPENDS
 )
 
 list(FILTER UHE_SOURCES EXCLUDE REGEX "src/UHE/Renderer/Shader.cpp")
+# The optional MuJoCo backend is a library of its own (uhe_mujoco, below), so
+# libUHE and the games it exports never need MuJoCo.
+list(FILTER UHE_SOURCES EXCLUDE REGEX "src/UHE/Physics/MuJoCo/.*")
 
 if(WIN32)
     list(FILTER UHE_SOURCES EXCLUDE REGEX "src/Platform/Linux/.*")
@@ -147,3 +150,55 @@ add_custom_target(uhe_slang_runtime
 )
 add_dependencies(UHE uhe_slang_runtime)
 set_target_properties(UHE PROPERTIES DEBUG_POSTFIX d)
+
+# MuJoCo (https://github.com/google-deepmind/mujoco) - Apache 2.0, prebuilt by
+# script/Setup.py --mujoco. Linked only by what simulates robots with it; its
+# headers stay private to uhe_mujoco because its include folder also carries
+# an imgui.h that must not shadow the engine's.
+if(UHE_MUJOCO)
+    if(WIN32)
+        set(MUJOCO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/bin/windows/mujoco")
+        set(MUJOCO_RUNTIME "${MUJOCO_DIR}/bin/mujoco.dll")
+    else()
+        set(MUJOCO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/bin/linux/mujoco")
+        # The file named by the library's SONAME, which is what the loader looks for.
+        set(MUJOCO_RUNTIME "${MUJOCO_DIR}/lib/libmujoco.so.4.1.0")
+    endif()
+    if(NOT EXISTS "${MUJOCO_DIR}/include/mujoco/mujoco.h" OR NOT EXISTS "${MUJOCO_RUNTIME}")
+        message(FATAL_ERROR "UHE_MUJOCO is ON but MuJoCo 4.1.0 is not in ${MUJOCO_DIR}: "
+                            "run `python script/Setup.py --mujoco` (delete the folder first to update it).")
+    endif()
+
+    add_library(mujoco::mujoco SHARED IMPORTED)
+    set_target_properties(mujoco::mujoco PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${MUJOCO_DIR}/include"
+        IMPORTED_LOCATION "${MUJOCO_RUNTIME}")
+    if(WIN32)
+        set_target_properties(mujoco::mujoco PROPERTIES IMPORTED_IMPLIB "${MUJOCO_DIR}/lib/mujoco.lib")
+    endif()
+
+    # Next to the binaries, as the Slang runtime is: executables find their
+    # shared libraries through $ORIGIN, not through the vendor folder.
+    add_custom_target(uhe_mujoco_runtime
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MUJOCO_RUNTIME}" "${UHE_SLANG_RUNTIME_DEST}"
+        COMMENT "Copying the MuJoCo runtime next to the binaries"
+        VERBATIM
+    )
+
+    add_library(uhe_mujoco STATIC
+        src/UHE/Physics/MuJoCo/MuJoCoWorld.cpp
+        src/UHE/Physics/MuJoCo/MuJoCoWorld.h
+    )
+    target_include_directories(uhe_mujoco PUBLIC src vendor/glm)
+    target_compile_definitions(uhe_mujoco PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
+    if(WIN32)
+        target_compile_definitions(uhe_mujoco PUBLIC UHE_PLATFORM_WINDOWS)
+    else()
+        target_compile_definitions(uhe_mujoco PUBLIC UHE_PLATFORM_LINUX)
+    endif()
+    if(MSVC)
+        target_compile_options(uhe_mujoco PRIVATE /utf-8)
+    endif()
+    target_link_libraries(uhe_mujoco PRIVATE mujoco::mujoco)
+    add_dependencies(uhe_mujoco uhe_mujoco_runtime)
+endif()

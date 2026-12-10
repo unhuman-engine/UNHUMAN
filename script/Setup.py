@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 import platform
@@ -21,6 +22,15 @@ DEPENDENCIES = {
     }
 }
 
+# Fetched only when asked for (python script/Setup.py --mujoco): the optional
+# MuJoCo physics backend, built with -DUHE_MUJOCO=ON (docs/BUILDING.md).
+OPTIONAL_DEPENDENCIES = {
+    "mujoco": {
+        "windows": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-windows-x86_64.zip",
+        "linux": "https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-linux-x86_64.tar.gz",
+    }
+}
+
 def report_hook(count, block_size, total_size):
     if total_size > 0:
         percent = int(count * block_size * 100 / total_size)
@@ -35,15 +45,25 @@ def extract_file(filepath, dest_dir):
     elif filepath.name.endswith('.tar.gz'):
         with tarfile.open(filepath, 'r:gz') as tar_ref:
             tar_ref.extractall(dest_dir)
+    # Some archives wrap everything in one versioned folder (mujoco-4.1.0/);
+    # lift its contents so every dependency's files sit right in its folder.
+    entries = list(dest_dir.iterdir())
+    if len(entries) == 1 and entries[0].is_dir():
+        wrapper = entries[0]
+        for child in list(wrapper.iterdir()):
+            child.rename(dest_dir / child.name)
+        wrapper.rmdir()
 
-def setup_dependencies():
+def setup_dependencies(optional):
     print(f"Detected OS: {OS_NAME}")
     
     if OS_NAME not in DEPENDENCIES:
         print(f"Error: Unsupported OS '{OS_NAME}'. Only Windows and Linux are supported.")
         sys.exit(1)
         
-    os_deps = DEPENDENCIES[OS_NAME]
+    os_deps = dict(DEPENDENCIES[OS_NAME])
+    for name in optional:
+        os_deps[name] = OPTIONAL_DEPENDENCIES[name][OS_NAME]
     target_bin_dir = VENDOR_DIR / OS_NAME
     target_bin_dir.mkdir(parents=True, exist_ok=True)
     
@@ -66,11 +86,15 @@ def setup_dependencies():
             sys.exit(1)
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Fetch UHE's prebuilt binary dependencies.")
+    parser.add_argument("--mujoco", action="store_true", help="also fetch MuJoCo, for -DUHE_MUJOCO=ON")
+    args = parser.parse_args()
+
     # Ensure script is run from project root
     if not Path("UHE").exists():
         print("Error: Please run this script from the project root directory.")
         sys.exit(1)
         
     print("--- Starting UHE Dependency Setup ---")
-    setup_dependencies()
+    setup_dependencies(["mujoco"] if args.mujoco else [])
     print("--- Setup Complete ---")
