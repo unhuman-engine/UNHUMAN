@@ -165,6 +165,15 @@ public:
     /// server can call it directly to step a scene deterministically.
     /// Requires OnRuntimeStart().
     void StepSimulation();
+    /**
+     * @brief Runs exactly \p ticks fixed ticks as one frame, then the per-frame
+     *        systems (animators, sequences, audio) by the time those ticks span.
+     *
+     * What OnUpdateRuntimeSimulation does for a frame of that length, with no
+     * wall clock in between: a headless server or a trainer steps with this so
+     * a tick is never lost to rounding a frame time. Requires OnRuntimeStart().
+     */
+    void AdvanceTicks(u32 ticks);
     [[nodiscard]] SimulationClock& GetSimulationClock() { return m_SimulationClock; }
     [[nodiscard]] const SimulationClock& GetSimulationClock() const { return m_SimulationClock; }
 
@@ -275,6 +284,11 @@ private:
     // Issue #17: cached world-space transforms for every entity, built once
     // per frame from the RelationshipComponent tree.
     void UpdateWorldTransformCache();
+
+    /// @brief What a runtime frame does before its ticks: deferred edits, terrains, script hot reload.
+    void BeginRuntimeFrame();
+    /// @brief What it does after them: animators, sequences and audio, by \p elapsed.
+    void EndRuntimeFrame(Timestep elapsed);
 
     // Advances every AnimatorComponent, including the animation graph. Shared
     // by the editor and runtime update paths so both see identical behaviour.

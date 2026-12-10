@@ -8,6 +8,7 @@
 #include "UHE/Core/input.h"
 #include "UHE/Renderer/EditorCamera.h"
 #include "UHE/Renderer/Font.h"
+#include "UHE/Renderer/Renderer.h"
 #include "UHE/Renderer/Renderer2D.h"
 #include "UHE/Renderer/Texture.h"
 #include "UHE/Renderer2D/SubTexture2D.h"
@@ -32,6 +33,14 @@ bool Input::IsMouseButtonPressed(int)
 std::pair<float, float> Input::GetMousePosition()
 {
     return {0.0f, 0.0f};
+}
+
+// The harness draws nothing but answers as if a device were open, so scene
+// code takes the editor's paths; a test of the headless paths turns it off.
+bool g_StubHasDevice = true;
+bool Renderer::HasDevice()
+{
+    return g_StubHasDevice;
 }
 
 // ---- Renderer2D (all submission paths; nothing is drawn headless) ----

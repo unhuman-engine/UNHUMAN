@@ -40,6 +40,9 @@ add_executable(scripting_test
     ${SCENE_SRC_DIR}/Animation/AnimationGraph.cpp
     ${SCENE_SRC_DIR}/Animation/Sequence.cpp
     ${SCENE_SRC_DIR}/Renderer3D/AnimationStateMachine.cpp
+    # The headless session the server and trainers drive; it mounts projects.
+    ${SCENE_SRC_DIR}/Sim/SimSession.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/Project.cpp
 )
 
 find_package(Vulkan REQUIRED)

@@ -110,6 +110,19 @@ jobs:
           fi
           ctest --test-dir build_san -L unit --output-on-failure "${EXCLUDE[@]}"
 
+      # The headless server under AddressSanitizer: loading a project with no
+      # device, scripts, physics and teardown, with leak checking at exit.
+      - name: Headless server (address)
+        if: matrix.sanitizer == 'address'
+        shell: bash
+        run: |
+          python3 projects/SimulationDrone/Tools/generate_drone_scene.py
+          export ASAN_OPTIONS="detect_leaks=1:detect_stack_use_after_return=1"
+          export LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp"
+          ./bin/Debug-linux-x64-address/UHE_SERVER -project projects/SimulationDrone -seconds 30 2>&1 | tee server.log
+          grep -F "Lap 1:" server.log || { echo "The autopilot never finished a lap"; exit 1; }
+          grep -F " 0 script error(s)" server.log || { echo "A script failed"; exit 1; }
+
       - name: Run sandbox smoke test (Lavapipe, headless)
         shell: bash
         run: |

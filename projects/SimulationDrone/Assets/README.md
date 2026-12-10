@@ -10,6 +10,15 @@ python3 projects/SimulationDrone/Tools/generate_drone_scene.py
 
 Then open the project in the editor and press Play.
 
+Or fly it with no window at all, as fast as the CPU allows:
+
+```
+bin/Release-linux-x64/UHE_SERVER -project projects/SimulationDrone -seconds 60
+```
+
+The lap times appear in the log; the same run always ends with the same
+state hash.
+
 ## What happens
 
 The drone takes off from its pad, then flies through eight gates in order,

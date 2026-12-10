@@ -24,10 +24,10 @@ implemented below names the file it lives in; everything else is planned.
 
 | Gap | Why it blocks training | Cheapest honest fix |
 |---|---|---|
-| No headless mode | `Application` always creates a GLFW window (`Application.cpp:31`) and `VulkanDevice` requires a `SwapchainDesc` (`VulkanDevice.h:36`) | a window-less application mode + a device created without a swapchain; render into the existing framebuffer path only when asked |
+| No headless mode | nothing could step a scene without a window and a GPU | **Done (P0):** `UHE_SERVER` over `SimSession`; GPU sensors will still need a device created without a swapchain |
+| Variable timestep | results differ per machine | **Done:** fixed ticks (`SimulationClock`, issue #49); `Scene::AdvanceTicks` steps exactly N of them |
 | No step/reset/observe API | nothing can drive an episode | a small `SimSession` API over `Scene`: `Reset()`, `Step(actions)`, `Observe()` |
 | No sensor API | no observations to learn from | wrap Jolt's `NarrowPhaseQuery::CastRay` (LiDAR/depth/contact) and read back the camera attachment (RGB/depth) |
-| Variable timestep | results differ per machine | fixed-step accumulator in the sim loop (`Scene` currently uses the frame `Timestep`) |
 | No transport | client and server cannot talk | one flat binary message format over a local socket first, TCP later; no third-party dependency |
 | No training-side API | the trainer lives in Python | a thin client library in `python/` speaking that protocol (no pybind needed for a socket protocol) |
 | No parallel envs | one env per process is wasteful | N `Scene` instances per server, stepped in the job system, one observation buffer each |
@@ -63,14 +63,21 @@ Rules that keep it simple:
 Each phase is shippable on its own and has an acceptance check that can be run in
 CI or by hand.
 
-### P0 — headless simulation (foundation)
+### P0 — headless simulation (foundation) — DONE
 
-- `Application` gains a window-less mode; `UHE_SERVER` target runs a project
-  (`-project <dir>`) with no GLFW, no swapchain, no ImGui.
-- Fixed-step simulation loop (accumulator, configurable rate) with the same
-  `Scene` update path the editor uses.
-- Acceptance: `UHE_SERVER -project projects/SimulationDrone -steps 1000` runs in CI,
-  exits 0, and prints the step rate and a body-count summary; ASan job covers it.
+- `UHE_SERVER` (`UHE_SERVER/src/ServerMain.cpp`) plays a project
+  (`-project <dir>`, optional `-scene`) with no GLFW window, no device, no
+  audio and no ImGui. The behaviour is `UHE/src/UHE/Sim/SimSession.{h,cpp}`;
+  `HeadlessEngine` brings up physics and the script VM without the rest.
+- `-ticks N` or `-seconds S` runs that much simulated time as fast as the CPU
+  allows and exits; without either it runs until SIGINT/SIGTERM. `-realtime`
+  paces it to the wall clock. It reports the tick rate every `-report` seconds
+  and ends with a state hash: same scene, same ticks, same hash.
+- Scene loading checks `Renderer::HasDevice()`: models keep their CPU data,
+  terrains build only their collider heights.
+- Acceptance: `build-linux.yml` runs `UHE_SERVER -project projects/SimulationDrone
+  -seconds 40` and requires the drone's autopilot to finish a lap with no
+  error; `tests/scripting` plays a project through `SimSession` with no device.
 
 ### P1 — step / reset / observe
 

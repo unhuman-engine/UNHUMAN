@@ -89,6 +89,18 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir build -L unit --output-on-failure
 
+      # The headless server plays a project with no window, GPU or audio
+      # device. The drone demo's autopilot has to finish a lap within 40
+      # simulated seconds, with no error and no script failure on the way.
+      - name: Headless server flies the drone demo
+        shell: bash # with pipefail, so a crash is not hidden behind tee
+        run: |
+          python3 projects/SimulationDrone/Tools/generate_drone_scene.py
+          ./bin/Release-linux-x64/UHE_SERVER -project projects/SimulationDrone -seconds 40 2>&1 | tee server.log
+          grep -F "Lap 1:" server.log || { echo "The autopilot never finished a lap"; exit 1; }
+          grep -F " 0 script error(s)" server.log || { echo "A script failed"; exit 1; }
+          if grep -E "\[error\]" server.log; then echo "The server logged errors"; exit 1; fi
+
       # The editor bundle (editor, runtime, tools, assets, example projects)
       # and PondDemo exported as a game, each as a folder and a .zip. The zips
       # are what is uploaded: they keep the executables' permissions.

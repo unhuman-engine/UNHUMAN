@@ -11,6 +11,9 @@ public:
     static void OnWindowResize(u32 width, u32 height);
 
     static RHI::RHIDevice& GetDevice();
+    /// @brief False in a process that never opened a device (a headless server):
+    /// scene loading then keeps CPU data only and creates no GPU objects.
+    static bool HasDevice();
 
 private:
     static std::unique_ptr<RHI::RHIDevice> s_Device;

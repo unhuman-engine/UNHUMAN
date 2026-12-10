@@ -11,6 +11,7 @@
 #include "UHE/Audio/AudioEngine.h"
 #include "UHE/Core/UUID.h"
 #include "UHE/Physics/Joints3D.h"
+#include "UHE/Renderer/Renderer.h"
 #include "UHE/Renderer/Renderer2D.h"
 #include "UHE/Renderer2D/SubTexture2D.h"
 #include "UHE/Renderer3D/AnimationStateMachine.h"
@@ -1607,15 +1608,7 @@ void Scene::OnUpdateRuntime(Timestep ts)
 void Scene::OnUpdateRuntimeSimulation(Timestep frame)
 {
     UHE_PROFILE_FUNCTION();
-    // Issue #17 hardening: apply hierarchy mutations deferred from the editor
-    // UI before anything reads the tree this frame.
-    FlushPendingReparents();
-    FlushPendingCollapses();
-    FlushPendingModelOps();
-    UpdateTerrains();
-
-    // Hot reload is polled per frame, not per tick: it watches the disk.
-    ScriptEngine::Get().Tick(*this);
+    BeginRuntimeFrame();
 
     // Issue #49: the simulation advances in fixed ticks, however long this
     // frame took. A slow frame runs several; a fast one may run none.
@@ -1626,11 +1619,40 @@ void Scene::OnUpdateRuntimeSimulation(Timestep frame)
     }
     m_InterpolateRender = true;
 
+    EndRuntimeFrame(frame);
+}
+
+void Scene::AdvanceTicks(u32 ticks)
+{
+    UHE_PROFILE_FUNCTION();
+    BeginRuntimeFrame();
+    for (u32 i = 0; i < ticks; ++i)
+    {
+        StepSimulation();
+    }
+    EndRuntimeFrame(Timestep(static_cast<float>(ticks * m_SimulationClock.GetFixedStep())));
+}
+
+void Scene::BeginRuntimeFrame()
+{
+    // Issue #17 hardening: apply hierarchy mutations deferred from the editor
+    // UI before anything reads the tree this frame.
+    FlushPendingReparents();
+    FlushPendingCollapses();
+    FlushPendingModelOps();
+    UpdateTerrains();
+
+    // Hot reload is polled per frame, not per tick: it watches the disk.
+    ScriptEngine::Get().Tick(*this);
+}
+
+void Scene::EndRuntimeFrame(Timestep elapsed)
+{
     // Presentation runs on the render delta: animation playback and audio
     // follow wall-clock time, and neither feeds back into the simulation.
-    StepAnimators(frame);
-    StepSequences(frame);
-    UpdateAudioSources(frame, true);
+    StepAnimators(elapsed);
+    StepSequences(elapsed);
+    UpdateAudioSources(elapsed, true);
 
     // Issue #17: world transforms are refreshed in RenderRuntimeScene so the
     // graph path also sees UI/script changes made after this step.
@@ -2103,15 +2125,20 @@ void Scene::UpdateTerrains()
         terrain.BuiltKey = key;
 
         Terrain::Heightfield field = Terrain::BuildHeightfield(terrain, heightmap);
-        RD3d::Material material;
-        material.RoughnessFactor = 0.92f;
-        std::vector<RD3d::Primitive> primitives;
-        primitives.push_back(Terrain::BuildPrimitive(field, terrain));
-        // A new model each time: the previous one may still be drawn by a
-        // frame in flight, and its buffers are freed only after that frame.
-        auto mesh = CreateRef<RD3d::Model>();
-        if (mesh->LoadFromPrimitives("Terrain", std::move(primitives), {material}))
-            terrain.Mesh = mesh;
+        // The heights are the collider; the mesh is only for drawing, so a
+        // process with no device (a headless server) builds just the heights.
+        if (Renderer::HasDevice())
+        {
+            RD3d::Material material;
+            material.RoughnessFactor = 0.92f;
+            std::vector<RD3d::Primitive> primitives;
+            primitives.push_back(Terrain::BuildPrimitive(field, terrain));
+            // A new model each time: the previous one may still be drawn by a
+            // frame in flight, and its buffers are freed only after that frame.
+            auto mesh = CreateRef<RD3d::Model>();
+            if (mesh->LoadFromPrimitives("Terrain", std::move(primitives), {material}))
+                terrain.Mesh = mesh;
+        }
         terrain.Heights = std::make_shared<const std::vector<float>>(std::move(field.Heights));
     }
 }

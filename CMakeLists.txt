@@ -383,6 +383,7 @@ add_subdirectory(sandbox)
 add_subdirectory(UHE_EDITOR)
 add_subdirectory(UHEGAME)
 add_subdirectory(UHE_RUNTIME)
+add_subdirectory(UHE_SERVER)
 
 # Every app ships the assets the shaders live in, so each one needs the
 # artifacts to exist before its post-build asset copy runs.

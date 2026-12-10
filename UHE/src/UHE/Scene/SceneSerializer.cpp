@@ -3,6 +3,7 @@
 #include <fstream>
 #include "Components.h"
 #include "Entity.h"
+#include "UHE/Renderer/Renderer.h"
 #include "UHE/Renderer/Texture.h"
 #include "UHE/Utils/YamlUtils.h"
 
@@ -981,7 +982,8 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             if (spriteNode["TexturePath"])
             {
                 src.TexturePath = spriteNode["TexturePath"].as<std::string>();
-                if (!src.TexturePath.empty())
+                // The path is kept either way, so a headless load saves back the same scene.
+                if (!src.TexturePath.empty() && Renderer::HasDevice())
                 {
                     src.Texture = Texture2D::Create(src.TexturePath);
                 }
@@ -1024,7 +1026,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             auto& animComp = entity.AddComponent<SpriteAnimationComponent>();
             animComp.SpriteSheetPath = animNode["SpriteSheetPath"].as<std::string>();
             auto& anim = animComp.Animation;
-            if (!animComp.SpriteSheetPath.empty())
+            if (!animComp.SpriteSheetPath.empty() && Renderer::HasDevice())
             {
                 anim.SpriteSheet = Texture2D::Create(animComp.SpriteSheetPath);
             }
@@ -1122,7 +1124,11 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             mc.ModelPath = modelNode["ModelPath"].as<std::string>();
             if (!mc.ModelPath.empty())
             {
-                mc.IsLoaded = mc.ModelData->loadModel(mc.ModelPath);
+                // Without a device the geometry, skeleton and animations still load (the
+                // simulation and the animators use them); only the GPU copies are skipped.
+                RD3d::ModelLoadOptions options;
+                options.upload = Renderer::HasDevice();
+                mc.IsLoaded = mc.ModelData->loadModel(mc.ModelPath, options);
             }
         }
 

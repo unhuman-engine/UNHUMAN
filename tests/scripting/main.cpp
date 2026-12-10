@@ -20,14 +20,21 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include "UHE/AssetsManager/Project.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
 #include "UHE/Scene/Components.h"
 #include "UHE/Scene/Entity.h"
 #include "UHE/Scene/Scene.h"
 #include "UHE/Scene/SceneSerializer.h"
 #include "UHE/Scripting/ScriptEngine.h"
+#include "UHE/Sim/SimSession.h"
 
 using namespace UHE;
+
+namespace UHE
+{
+extern bool g_StubHasDevice; // tests/scene/stubs.cpp
+}
 
 namespace
 {
@@ -521,6 +528,107 @@ end
         ScriptEngine::Get().OnSceneStop(*scene);
         scene->OnRuntimeStop();
         check(engine.ErroredInstanceCount() == 0, "the call on an entity without a body did not error");
+    }
+
+    section("headless session: a project's scene with no device");
+    {
+        // A project on disk, as the server opens one: a box falls onto a
+        // floor under a script that counts its ticks, and a terrain with a
+        // collider sits off to the side.
+        g_StubHasDevice = false;
+        const std::filesystem::path root = g_ScriptDir / "HeadlessProject";
+        ProjectInfo project;
+        std::string error;
+        check(Project::Create(root, "Headless", project, &error), "a project is created: " + error);
+        std::filesystem::create_directories(project.AssetPath / "Scripts");
+        std::filesystem::create_directories(project.AssetPath / "Scenes");
+        {
+            std::ofstream script(project.AssetPath / "Scripts" / "Count.lua");
+            script << "function OnCreate(self) self.ticks = 0 end\n"
+                      "function OnUpdate(self, dt)\n"
+                      "    self.ticks = self.ticks + 1\n"
+                      "    Find('Report'):SetText(tostring(self.ticks))\n"
+                      "end\n";
+        }
+        {
+            Ref<Scene> source = CreateRef<Scene>();
+            Entity floor = source->CreateEntity("Floor");
+            floor.GetComponent<TransformComponent>().Translation = {0.0f, -0.5f, 0.0f};
+            floor.AddComponent<RigidBody3DComponent>();
+            floor.AddComponent<BoxCollider3DComponent>().HalfExtent = {5.0f, 0.5f, 5.0f};
+            Entity box = source->CreateEntity("Box");
+            box.GetComponent<TransformComponent>().Translation = {0.0f, 5.0f, 0.0f};
+            box.GetComponent<TransformComponent>().Rotation = {0.3f, 0.2f, 0.1f};
+            box.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Dynamic;
+            box.AddComponent<BoxCollider3DComponent>();
+            // Project-relative, so it resolves only through the mount the session makes.
+            box.AddComponent<ScriptComponent>().ScriptPath = "Scripts/Count.lua";
+            source->CreateEntity("Report").AddComponent<UITextComponent>();
+            Entity terrain = source->CreateEntity("Terrain");
+            terrain.GetComponent<TransformComponent>().Translation = {100.0f, 0.0f, 0.0f};
+            auto& tc = terrain.AddComponent<TerrainComponent>();
+            tc.Size = 16.0f;
+            tc.Resolution = 16;
+            tc.Collider = true;
+            SceneSerializer(source).Serialize((project.AssetPath / "Scenes" / "Fall.unhuman").string());
+        }
+        project.StartScene = "Assets/Scenes/Fall.unhuman";
+        check(Project::Save(project, &error), "its start scene is saved: " + error);
+
+        const auto find = [](Scene& scene, const std::string& name)
+        {
+            for (auto handle : scene.GetRegistry().view<TagComponent>())
+                if (scene.GetRegistry().get<TagComponent>(handle).Tag == name)
+                    return Entity{handle, &scene};
+            return Entity{};
+        };
+
+        u64 hash = 0;
+        {
+            std::unique_ptr<SimSession> session = SimSession::Open(project, {}, error);
+            check(session != nullptr, "Open plays the start scene: " + error);
+            if (session)
+            {
+                session->Step(240);
+                Scene& scene = session->GetScene();
+                check(session->GetTick() == 240 && std::abs(session->GetSimulatedSeconds() - 2.0) < 1e-6,
+                      "240 ticks are two simulated seconds at the default 120 Hz");
+                // OnCreate takes the first tick, OnUpdate every one after it.
+                check(find(scene, "Report").GetComponent<UITextComponent>().Text == "239",
+                      "the script ran every tick, found through the project mount");
+                const float y = find(scene, "Box").GetComponent<TransformComponent>().Translation.y;
+                check(y > 0.3f && y < 1.0f, "the box fell onto the floor");
+                const auto& terrain = find(scene, "Terrain").GetComponent<TerrainComponent>();
+                check(terrain.Heights != nullptr && terrain.Mesh == nullptr,
+                      "with no device a terrain builds its collider heights and no mesh");
+                hash = session->GetStateHash();
+            }
+        }
+        {
+            // Stepped in other chunks: a tick is a tick however the caller groups them.
+            std::unique_ptr<SimSession> session = SimSession::Open(project, "Assets/Scenes/Fall.unhuman", error);
+            check(session != nullptr, "Open plays a scene named relative to the project");
+            if (session)
+            {
+                for (int i = 0; i < 100; ++i)
+                    session->Step();
+                // Mid-fall: a state that differs from the one after 240 ticks.
+                const u64 midway = session->GetStateHash();
+                session->Step(140);
+                check(session->GetStateHash() == hash, "the same ticks in other chunks give the same state hash");
+                check(midway != hash, "and a different state gives a different hash");
+            }
+        }
+        error.clear();
+        check(SimSession::Open(project, "Assets/Scenes/Missing.unhuman", error) == nullptr &&
+                  error.find("Missing.unhuman") != std::string::npos,
+              "a missing scene fails with its path in the message");
+        project.StartScene.clear();
+        error.clear();
+        check(SimSession::Open(project, {}, error) == nullptr && error.find("StartScene") != std::string::npos,
+              "a project with no start scene says so");
+        check(engine.ErroredInstanceCount() == 0, "nothing errored");
+        g_StubHasDevice = true;
     }
 
     section("camera far plane across save and load");

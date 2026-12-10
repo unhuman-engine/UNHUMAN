@@ -55,6 +55,12 @@ here. Follow them; if a rule is wrong, change it here first.
   destroying a texture or buffer a submission still reads is invalid. Teardown
   waits at frame end, or `WaitIdle()` for a one-off — including the pipeline
   rebuild a shader hot reload triggers.
+- **Loading or stepping a scene must work with no device.** `UHE_SERVER`
+  (`UHE/src/UHE/Sim/SimSession`) never opens one, and
+  `Renderer::HasDevice()` is false there: models load with `upload = false`,
+  terrains build their collider heights and no mesh, and sprite textures
+  and fonts are not created. GPU work a scene does while it loads or ticks
+  checks it first; `tests/scripting` plays a project with it off.
 
 - **The RHI core does nothing implicitly** (`UHE/RHI/RHICore.h`). `Barrier`
   is the only state change, `BeginRendering` expects attachments already in
@@ -266,7 +272,8 @@ here. Follow them; if a rule is wrong, change it here first.
   The deque is Chase–Lev with seq_cst operations instead of fences, because
   TSan (which CI runs on `tests/jobsystem`) does not model fences.
 - **Behaviour lives in `UHE/src/UHE`; apps compose layers.** `sandbox`,
-  `UHEGAME` and `UHE_EDITOR` are composition roots, not engines.
+  `UHEGAME`, `UHE_EDITOR`, `UHE_RUNTIME` and `UHE_SERVER` are composition
+  roots, not engines.
 - **The engine and the editor share one scene format**: `.unhuman` YAML, with
   `MeshRendererComponent`/`MeshPath` for meshes. Asset paths resolve through the
   asset registry after `mount_project_roots`.

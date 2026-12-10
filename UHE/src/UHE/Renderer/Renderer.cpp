@@ -38,4 +38,9 @@ RHI::RHIDevice& Renderer::GetDevice() {
     return *s_Device;
 }
 
+bool Renderer::HasDevice()
+{
+    return s_Device != nullptr;
+}
+
 } // namespace UHE
