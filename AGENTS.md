@@ -279,6 +279,11 @@ here. Follow them; if a rule is wrong, change it here first.
   macros: a variable with either name compiled everywhere and broke the
   Windows build, twice. `nearPlane`, `farPlane`, `closeTo`. The same goes for
   `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`.
+- **Socket headers stay in `Net/Socket.cpp`, which skips the precompiled
+  header.** `uhepch.h` includes `<Windows.h>`, which pulls in the old
+  `winsock.h`; a `<winsock2.h>` after it redefines everything in it. Network
+  code above that file uses `TcpSocket` and never waits on a peer: everything in
+  `UHE/Net` is driven by `Poll()` from the caller's loop, with no thread.
 - **Editor code reads ImGui internals through `ImGui::GetCurrentContext()`.**
   The inline helpers in `imgui_internal.h` (`GetCurrentWindow`, `GetActiveID`,
   ...) read the global `GImGui`, which the engine DLL does not export on

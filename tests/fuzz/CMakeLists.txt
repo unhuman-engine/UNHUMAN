@@ -57,3 +57,19 @@ endfunction()
 uhe_add_fuzzer(fuzz_cooked_container)
 uhe_add_fuzzer(fuzz_cooked_model)
 uhe_add_fuzzer(fuzz_ktx2)
+
+# The WebSocket parsers need none of the loader's units: the protocol and its
+# encodings, with uhepch.h's include set.
+add_executable(fuzz_websocket fuzz_websocket.cpp
+    ${FUZZ_SRC}/Net/WebSocketProtocol.cpp
+    ${FUZZ_SRC}/Net/Encoding.cpp
+)
+target_include_directories(fuzz_websocket PRIVATE
+    ${CMAKE_SOURCE_DIR}/UHE/src
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/spdlog/include
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/glm
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/tracy/public
+)
+target_compile_definitions(fuzz_websocket PRIVATE UHE_PLATFORM_LINUX)
+target_compile_options(fuzz_websocket PRIVATE -fsanitize=fuzzer)
+target_link_options(fuzz_websocket PRIVATE -fsanitize=fuzzer)

@@ -97,6 +97,10 @@ endif()
 # Enable precompiled headers for ALL compilers (MSVC, GCC, Clang)
 target_precompile_headers(UHE PRIVATE src/uhepch.h)
 
+# Net/Socket.cpp includes <winsock2.h>, which must come before the
+# <Windows.h> in uhepch.h: that one pulls in the old winsock.h it conflicts with.
+set_source_files_properties(src/UHE/Net/Socket.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 # sol2 is header-only and included by ScriptEngine.cpp alone, so it stays a
 # private include rather than something every engine client compiles.
 target_include_directories(UHE PRIVATE "vendor/sol2/include")
@@ -118,6 +122,10 @@ PRIVATE
 
 if(UNIX)
     target_link_libraries(UHE PRIVATE dl X11)
+endif()
+
+if(WIN32)
+    target_link_libraries(UHE PRIVATE ws2_32)
 endif()
 
 if(WIN32)

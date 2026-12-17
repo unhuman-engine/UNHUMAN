@@ -32,6 +32,7 @@ working tree.
 | [scripting.md](architecture/scripting.md) | Lua 5.4 with sol2: VM, bindings, ECS integration, sandbox and hot reload | IMPLEMENTED, phase 1 + hot reload; coroutines and reflection-driven component access still open | #28 |
 | [shaders.md](architecture/shaders.md) | Offline Slang → `.spv`, SPIR-V reflection, and hot reload | IMPLEMENTED, covered by `tests/shader` | #29, #7 |
 | [robotics-and-clients.md](architecture/robotics-and-clients.md) | Headless simulation, step/reset/observe, sensors, and the thin-client/server split for training robots, drones and cars | DESIGN | — |
+| [networking.md](architecture/networking.md) | WebSocket server and client with no dependency (RFC 6455 handshake and framing, non-blocking sockets); replication and the Lua API still to come | IN PROGRESS, transport done and covered by `tests/net` | — |
 
 ## Code state the documents assume
 
