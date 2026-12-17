@@ -36,6 +36,8 @@ struct RigidBody3DComponent;
 struct BoxCollider3DComponent;
 struct SphereCollider3DComponent;
 struct CapsuleCollider3DComponent;
+struct CylinderCollider3DComponent;
+struct MeshCollider3DComponent;
 struct TerrainComponent;
 struct SequencerComponent;
 struct Joint3DComponent;
@@ -390,6 +392,11 @@ template <> UHE_API void Scene::OnComponentAdded<RigidBody3DComponent>(Entity en
 template <> UHE_API void Scene::OnComponentAdded<BoxCollider3DComponent>(Entity entity, BoxCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<SphereCollider3DComponent>(Entity entity, SphereCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<CapsuleCollider3DComponent>(Entity entity, CapsuleCollider3DComponent& components);
+template <>
+UHE_API void Scene::OnComponentAdded<CylinderCollider3DComponent>(Entity entity,
+                                                                  CylinderCollider3DComponent& components);
+template <>
+UHE_API void Scene::OnComponentAdded<MeshCollider3DComponent>(Entity entity, MeshCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<TerrainComponent>(Entity entity, TerrainComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<SequencerComponent>(Entity entity, SequencerComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<Joint3DComponent>(Entity entity, Joint3DComponent& components);

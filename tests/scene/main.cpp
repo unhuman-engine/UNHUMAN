@@ -6,6 +6,9 @@
 // under the ASan preset this is the regression net for the entt lifetime
 // crashes: script instances, parent/child links, deferred mutations, and the
 // play-mode scene copy.
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -804,6 +807,248 @@ static void TestRobotJoints()
     }
 }
 
+static Entity MakeFloor(Ref<Scene>& scene, const glm::vec3& tilt = glm::vec3(0.0f))
+{
+    Entity floor = scene->CreateEntity("Floor");
+    auto& t = floor.GetComponent<TransformComponent>();
+    t.Translation = {0.0f, -0.5f, 0.0f}; // top face at y = 0 when level
+    t.Rotation = tilt;
+    floor.AddComponent<RigidBody3DComponent>(); // static
+    floor.AddComponent<BoxCollider3DComponent>().HalfExtent = {10.0f, 0.5f, 10.0f};
+    return floor;
+}
+
+static RigidBody3DComponent& MakeDynamic(Entity e)
+{
+    auto& rb = e.AddComponent<RigidBody3DComponent>();
+    rb.Type = RigidBody3DComponent::BodyType::Dynamic;
+    rb.LinearDamping = 0.0f;
+    rb.AngularDamping = 0.0f;
+    return rb;
+}
+
+/// A model of one primitive, laid out the way the loader leaves it in memory.
+static void SetModel(Entity e, std::vector<glm::vec3> positions, std::vector<u32> indices)
+{
+    RD3d::Primitive prim;
+    for (const glm::vec3& p : positions)
+        prim.vertices.push_back(RD3d::Vertex{.position = p});
+    prim.indices = std::move(indices);
+    auto& model = e.AddComponent<Model3DComponent>();
+    model.IsLoaded = model.ModelData->LoadFromPrimitives(e.GetComponent<TagComponent>().Tag, {prim}, {});
+}
+
+static glm::vec3 UpOf(Entity e)
+{
+    return glm::quat(e.GetComponent<TransformComponent>().Rotation) * glm::vec3(0.0f, 1.0f, 0.0f);
+}
+
+static JPH::BodyID BodyOf(Entity e)
+{
+    return JPH::BodyID(e.GetComponent<RigidBody3DComponent>().RuntimeBodyID);
+}
+
+/// Cylinder and mesh colliders, checked by how the bodies move.
+static void TestColliderShapes()
+{
+    std::cout << "TestColliderShapes\n";
+    constexpr int kTwoSeconds = 240;
+
+    // On an 8 degree slope falling toward +Z, with friction 0.2, a flat face holds and a round one rolls.
+    {
+        auto scene = CreateRef<Scene>();
+        const float slope = glm::radians(8.0f);
+        MakeFloor(scene, {slope, 0.0f, 0.0f});
+        Entity standing = scene->CreateEntity("Standing");
+        standing.GetComponent<TransformComponent>().Translation = {-3.0f, 0.55f, 0.0f};
+        standing.GetComponent<TransformComponent>().Rotation = {slope, 0.0f, 0.0f};
+        MakeDynamic(standing);
+        auto& upright = standing.AddComponent<CylinderCollider3DComponent>();
+        upright.Radius = 0.3f;
+        upright.HalfHeight = 0.5f;
+        Entity lying = scene->CreateEntity("Lying");
+        lying.GetComponent<TransformComponent>().Translation = {3.0f, 0.35f, 0.0f};
+        lying.GetComponent<TransformComponent>().Rotation = {0.0f, 0.0f, glm::half_pi<float>()}; // axis along X
+        MakeDynamic(lying);
+        auto& side = lying.AddComponent<CylinderCollider3DComponent>();
+        side.Radius = 0.3f;
+        side.HalfHeight = 0.5f;
+
+        scene->OnRuntimeStart();
+        const glm::vec3 standingStart = standing.GetComponent<TransformComponent>().Translation;
+        for (int i = 0; i < kTwoSeconds; ++i)
+            scene->StepSimulation();
+        const glm::vec3 slopeNormal = glm::quat(glm::vec3(slope, 0.0f, 0.0f)) * glm::vec3(0.0f, 1.0f, 0.0f);
+        CHECK(glm::dot(UpOf(standing), slopeNormal) > 0.999f, "a cylinder standing on its end stays upright");
+        CHECK(glm::length(standing.GetComponent<TransformComponent>().Translation - standingStart) < 0.1f,
+              "and stays where it stood");
+        const glm::vec3 at = lying.GetComponent<TransformComponent>().Translation;
+        CHECK(at.z > 1.0f, "a cylinder on its side rolls down the slope");
+        JPH::BodyInterface& bodies = *scene->GetPhysicsSystem3D().GetBodyInterface();
+        const float speed = bodies.GetLinearVelocity(BodyOf(lying)).Length();
+        const float spin = std::fabs(bodies.GetAngularVelocity(BodyOf(lying)).GetX());
+        std::cout << "  rolled to z = " << at.z << " at " << speed << " m/s, " << spin << " rad/s\n";
+        CHECK(std::fabs(spin * 0.3f - speed) < 0.1f * speed, "rolling, not sliding: speed = spin * radius");
+        scene->OnRuntimeStop();
+    }
+
+    // A static triangle ramp, 30 degrees down toward +X, and a sphere that slides down it.
+    {
+        auto scene = CreateRef<Scene>();
+        const float drop = std::tan(glm::radians(30.0f));
+        const auto surface = [&](float x) { return -x * drop; };
+        Entity ramp = scene->CreateEntity("Ramp");
+        ramp.AddComponent<RigidBody3DComponent>(); // static
+        ramp.AddComponent<MeshCollider3DComponent>().Convex = false;
+        SetModel(ramp,
+                 {{-4.0f, surface(-4.0f), -2.0f},
+                  {4.0f, surface(4.0f), -2.0f},
+                  {4.0f, surface(4.0f), 2.0f},
+                  {-4.0f, surface(-4.0f), 2.0f}},
+                 {0, 2, 1, 0, 3, 2}); // counter-clockwise from above: facing up
+
+        Entity ball = scene->CreateEntity("Ball");
+        ball.GetComponent<TransformComponent>().Translation = {-2.0f, surface(-2.0f) + 0.6f, 0.0f};
+        MakeDynamic(ball);
+        ball.AddComponent<SphereCollider3DComponent>().Radius = 0.25f;
+
+        // The same triangles on a dynamic body cannot be simulated: it gets their hull.
+        Entity tumbling = scene->CreateEntity("Tumbling");
+        tumbling.GetComponent<TransformComponent>().Translation = {0.0f, 20.0f, 30.0f};
+        MakeDynamic(tumbling);
+        tumbling.AddComponent<MeshCollider3DComponent>().Convex = false;
+        SetModel(tumbling, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3});
+        Entity carried = scene->CreateEntity("Carried");
+        carried.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, 30.0f};
+        carried.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Kinematic;
+        carried.AddComponent<MeshCollider3DComponent>().Convex = false;
+        SetModel(carried, {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {0, 2, 1});
+        Entity empty = scene->CreateEntity("Empty");
+        empty.AddComponent<RigidBody3DComponent>();
+        empty.AddComponent<MeshCollider3DComponent>();
+        empty.AddComponent<Model3DComponent>();
+
+        scene->OnRuntimeStart();
+        CHECK(ramp.GetComponent<RigidBody3DComponent>().RuntimeBodyID != 0xFFFFFFFFu, "the ramp has a body");
+        CHECK(carried.GetComponent<RigidBody3DComponent>().RuntimeBodyID != 0xFFFFFFFFu,
+              "a kinematic body takes a triangle mesh");
+        CHECK(empty.GetComponent<RigidBody3DComponent>().RuntimeBodyID == 0xFFFFFFFFu,
+              "a model with no geometry gives no body");
+        JPH::BodyInterface& bodies = *scene->GetPhysicsSystem3D().GetBodyInterface();
+        CHECK(bodies.GetShape(BodyOf(tumbling))->GetSubType() == JPH::EShapeSubType::ConvexHull,
+              "a dynamic body asking for a triangle mesh gets a convex hull");
+        for (int i = 0; i < 180; ++i)
+            scene->StepSimulation();
+        const glm::vec3 at = ball.GetComponent<TransformComponent>().Translation;
+        std::cout << "  ball at (" << at.x << ", " << at.y << ", " << at.z << "), ramp there " << surface(at.x)
+                  << " m\n";
+        CHECK(at.x > 0.0f, "the ball went down the ramp");
+        CHECK(at.y > surface(at.x) + 0.2f, "on the ramp, not through it");
+        scene->OnRuntimeStop();
+    }
+
+    // The hull of a unit cube is the box: same rest height and inertia, at any scale.
+    {
+        auto scene = CreateRef<Scene>();
+        MakeFloor(scene);
+        Entity box = scene->CreateEntity("Box");
+        box.GetComponent<TransformComponent>().Translation = {-3.0f, 3.0f, 0.0f};
+        box.GetComponent<TransformComponent>().Scale = glm::vec3(2.0f);
+        MakeDynamic(box);
+        box.AddComponent<BoxCollider3DComponent>();
+        Entity hull = scene->CreateEntity("Hull");
+        hull.GetComponent<TransformComponent>().Translation = {3.0f, 3.0f, 0.0f};
+        hull.GetComponent<TransformComponent>().Scale = glm::vec3(2.0f);
+        MakeDynamic(hull);
+        hull.AddComponent<MeshCollider3DComponent>();
+        std::vector<glm::vec3> corners;
+        for (int i = 0; i < 8; ++i)
+            corners.emplace_back(i & 1 ? 0.5f : -0.5f, i & 2 ? 0.5f : -0.5f, i & 4 ? 0.5f : -0.5f);
+        SetModel(hull, corners, {0, 1, 2}); // a hull reads only the points
+
+        scene->OnRuntimeStart();
+        JPH::BodyInterface& bodies = *scene->GetPhysicsSystem3D().GetBodyInterface();
+        const JPH::Mat44 boxInertia = bodies.GetInverseInertia(BodyOf(box));
+        const JPH::Mat44 hullInertia = bodies.GetInverseInertia(BodyOf(hull));
+        bool sameInertia = true;
+        for (JPH::uint axis = 0; axis < 3; ++axis)
+            sameInertia = sameInertia &&
+                          std::fabs(hullInertia(axis, axis) - boxInertia(axis, axis)) < 0.01f * boxInertia(axis, axis);
+        CHECK(sameInertia, "the hull's inertia is the box's");
+        for (int i = 0; i < kTwoSeconds; ++i)
+            scene->StepSimulation();
+        const float boxY = box.GetComponent<TransformComponent>().Translation.y;
+        const float hullY = hull.GetComponent<TransformComponent>().Translation.y;
+        std::cout << "  box rests at " << boxY << " m, hull at " << hullY << " m\n";
+        CHECK(std::fabs(boxY - 1.0f) < 0.02f && std::fabs(hullY - boxY) < 0.01f,
+              "both rest on the floor at their scaled half height");
+        CHECK(UpOf(hull).y > 0.999f, "and the hull lands flat like the box");
+        scene->OnRuntimeStop();
+    }
+}
+
+/// Centre-of-mass offset and inertia override on dynamic bodies.
+static void TestMassProperties()
+{
+    std::cout << "TestMassProperties\n";
+
+    // A post 0.2 m wide balances on its base until its mass centre moves outside it.
+    {
+        auto scene = CreateRef<Scene>();
+        MakeFloor(scene);
+        const auto post = [&](const char* name, float x, glm::vec3 centerOfMass)
+        {
+            Entity e = scene->CreateEntity(name);
+            e.GetComponent<TransformComponent>().Translation = {x, 1.0f, 0.0f};
+            MakeDynamic(e).CenterOfMassOffset = centerOfMass;
+            e.AddComponent<BoxCollider3DComponent>().HalfExtent = {0.1f, 1.0f, 0.1f};
+            return e;
+        };
+        Entity balanced = post("Balanced", -3.0f, glm::vec3(0.0f));
+        Entity heavy = post("Heavy", 3.0f, {0.3f, 0.0f, 0.0f});
+        scene->OnRuntimeStart();
+        for (int i = 0; i < 240; ++i)
+            scene->StepSimulation();
+        CHECK(UpOf(balanced).y > 0.999f, "a post with its own centre of mass stays upright");
+        CHECK(UpOf(heavy).x > 0.5f, "one with the centre moved to +X tips toward +X");
+        scene->OnRuntimeStop();
+    }
+
+    // No gravity, a known torque for one tick: the spin is tau / I * dt.
+    {
+        auto scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().Gravity = glm::vec3(0.0f);
+        const auto cube = [&](const char* name, float x)
+        {
+            Entity e = scene->CreateEntity(name);
+            e.GetComponent<TransformComponent>().Translation = {x, 0.0f, 0.0f};
+            MakeDynamic(e).Mass = 2.0f;
+            e.AddComponent<BoxCollider3DComponent>(); // 1 m cube
+            return e;
+        };
+        Entity computed = cube("Computed", -3.0f);
+        Entity given = cube("Given", 3.0f);
+        auto& rb = given.GetComponent<RigidBody3DComponent>();
+        rb.OverrideInertia = true;
+        rb.Inertia = {1.0f, 4.0f, 1.0f};
+        scene->OnRuntimeStart();
+        JPH::BodyInterface& bodies = *scene->GetPhysicsSystem3D().GetBodyInterface();
+        const float torque = 2.0f;
+        bodies.AddTorque(BodyOf(computed), JPH::Vec3(0.0f, torque, 0.0f));
+        bodies.AddTorque(BodyOf(given), JPH::Vec3(0.0f, torque, 0.0f));
+        scene->StepSimulation();
+        const float dt = static_cast<float>(scene->GetSimulationClock().GetFixedStep());
+        const float solidCube = 2.0f * (1.0f + 1.0f) / 12.0f; // m (a^2 + b^2) / 12
+        const float spinComputed = bodies.GetAngularVelocity(BodyOf(computed)).GetY();
+        const float spinGiven = bodies.GetAngularVelocity(BodyOf(given)).GetY();
+        std::cout << "  spin " << spinComputed << " rad/s from the shape, " << spinGiven << " rad/s overridden\n";
+        CHECK(std::fabs(spinComputed - torque / solidCube * dt) < 1e-3f * spinComputed,
+              "without an override the cube spins up by its own inertia");
+        CHECK(std::fabs(spinGiven - torque / 4.0f * dt) < 1e-3f * spinGiven, "with one, by the given moment");
+        scene->OnRuntimeStop();
+    }
+}
+
 /// The sequencer's timeline logic: sampling, keys, playback and events.
 static void TestSequence()
 {
@@ -1034,6 +1279,8 @@ int main()
     TestUI();
     TestSequence();
     TestRobotJoints();
+    TestColliderShapes();
+    TestMassProperties();
     TestHierarchy();
     TestRecursiveDestroy();
     TestScriptLifetime();

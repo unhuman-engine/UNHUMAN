@@ -568,6 +568,14 @@ struct UHE_API RigidBody3DComponent
     bool AllowedDOFs[6] = {true, true, true, true, true, true}; // Translation X,Y,Z Rotation X,Y,Z
     bool IsSensor = false;
 
+    // Dynamic bodies only, like Mass. The offset moves the centre of mass away
+    // from the shape's own (body space, metres). The inertia override replaces
+    // what the shape and Mass give with principal moments about the centre of
+    // mass, along the body's axes (kg·m²).
+    glm::vec3 CenterOfMassOffset{0.0f};
+    bool OverrideInertia = false;
+    glm::vec3 Inertia{1.0f};
+
     // We store the JPH::BodyID as a uint32_t to avoid including Jolt headers everywhere
     uint32_t RuntimeBodyID = 0xFFFFFFFF; // JPH::BodyID::cInvalidBodyID
 
@@ -668,6 +676,39 @@ struct UHE_API CapsuleCollider3DComponent
 
     CapsuleCollider3DComponent() = default;
     CapsuleCollider3DComponent(const CapsuleCollider3DComponent&) = default;
+};
+
+/// A cylinder along the entity's local Y, 2 * HalfHeight tall; scaled like the capsule.
+struct UHE_API CylinderCollider3DComponent
+{
+    glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    float Radius = 0.5f;
+    float HalfHeight = 0.5f;
+
+    float Friction = 0.2f;
+    float Restitution = 0.0f;
+
+    CylinderCollider3DComponent() = default;
+    CylinderCollider3DComponent(const CylinderCollider3DComponent&) = default;
+};
+
+/**
+ * @brief A collider shaped like the entity's own Model3DComponent.
+ *
+ * Built in Play from every mesh of the model, placed by its node transforms
+ * and scaled by the entity's scale. Convex wraps the vertices in a hull, which
+ * any body can use; otherwise the triangles themselves collide, which Jolt
+ * allows only for static and kinematic bodies: a dynamic body gets the hull.
+ */
+struct UHE_API MeshCollider3DComponent
+{
+    bool Convex = true;
+
+    float Friction = 0.2f;
+    float Restitution = 0.0f;
+
+    MeshCollider3DComponent() = default;
+    MeshCollider3DComponent(const MeshCollider3DComponent&) = default;
 };
 
 // Issue #17: entity hierarchy support. Attached to every entity created

@@ -153,6 +153,9 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
         out << YAML::Key << "AllowedDOFs" << YAML::BeginSeq;
         for (int i = 0; i < 6; i++) out << rb3d.AllowedDOFs[i];
         out << YAML::EndSeq;
+        out << YAML::Key << "CenterOfMassOffset" << YAML::Value << rb3d.CenterOfMassOffset;
+        out << YAML::Key << "OverrideInertia" << YAML::Value << rb3d.OverrideInertia;
+        out << YAML::Key << "Inertia" << YAML::Value << rb3d.Inertia;
         out << YAML::EndMap;
     }
 
@@ -193,6 +196,28 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
         out << YAML::Key << "HalfHeight" << YAML::Value << cc3d.HalfHeight;
         out << YAML::Key << "Friction" << YAML::Value << cc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << cc3d.Restitution;
+        out << YAML::EndMap;
+    }
+
+    if (entity.HasComponent<CylinderCollider3DComponent>())
+    {
+        const auto& cylinder = entity.GetComponent<CylinderCollider3DComponent>();
+        out << YAML::Key << "CylinderCollider3DComponent" << YAML::BeginMap;
+        out << YAML::Key << "Offset" << YAML::Value << cylinder.Offset;
+        out << YAML::Key << "Radius" << YAML::Value << cylinder.Radius;
+        out << YAML::Key << "HalfHeight" << YAML::Value << cylinder.HalfHeight;
+        out << YAML::Key << "Friction" << YAML::Value << cylinder.Friction;
+        out << YAML::Key << "Restitution" << YAML::Value << cylinder.Restitution;
+        out << YAML::EndMap;
+    }
+
+    if (entity.HasComponent<MeshCollider3DComponent>())
+    {
+        const auto& meshCollider = entity.GetComponent<MeshCollider3DComponent>();
+        out << YAML::Key << "MeshCollider3DComponent" << YAML::BeginMap;
+        out << YAML::Key << "Convex" << YAML::Value << meshCollider.Convex;
+        out << YAML::Key << "Friction" << YAML::Value << meshCollider.Friction;
+        out << YAML::Key << "Restitution" << YAML::Value << meshCollider.Restitution;
         out << YAML::EndMap;
     }
 
@@ -661,6 +686,22 @@ template <typename T> static void ReadOptional(const YAML::Node& node, const cha
         value = field.as<T>(value);
 }
 
+static bool IsPositive(float size)
+{
+    return std::isfinite(size) && size > 0.0f;
+}
+
+/// @brief ReadOptional for a size that must be positive: zero, negative or non-finite warns and keeps \p value.
+static void ReadPositive(const YAML::Node& node, const char* key, float& value, const std::string& entityName)
+{
+    float read = value;
+    ReadOptional(node, key, read);
+    if (IsPositive(read))
+        value = read;
+    else
+        UHE_CORE_WARN("Scene: '{0}' has {1} {2}, which must be positive; using {3}", entityName, key, read, value);
+}
+
 /// @brief Reads the "Environment" map into `settings`; any missing group or field keeps its default.
 static void DeserializeRenderSettings(const YAML::Node& node, RenderSettings& settings)
 {
@@ -1080,6 +1121,17 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
                 for (int i = 0; i < 6 && i < seq.size(); i++)
                     rb3d.AllowedDOFs[i] = seq[i].as<bool>();
             }
+            ReadOptional(rb3dNode, "CenterOfMassOffset", rb3d.CenterOfMassOffset);
+            ReadOptional(rb3dNode, "OverrideInertia", rb3d.OverrideInertia);
+            ReadOptional(rb3dNode, "Inertia", rb3d.Inertia);
+            if (!(IsPositive(rb3d.Inertia.x) && IsPositive(rb3d.Inertia.y) && IsPositive(rb3d.Inertia.z)))
+            {
+                UHE_CORE_WARN("Scene: '{0}' has an inertia of ({1}, {2}, {3}), which must be positive; the shape's "
+                              "inertia is used",
+                              entity.GetComponent<TagComponent>().Tag, rb3d.Inertia.x, rb3d.Inertia.y, rb3d.Inertia.z);
+                rb3d.OverrideInertia = false;
+                rb3d.Inertia = glm::vec3(1.0f);
+            }
         }
 
         // BoxCollider3D
@@ -1114,6 +1166,25 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             cc3d.HalfHeight = cc3dNode["HalfHeight"].as<float>();
             cc3d.Friction = cc3dNode["Friction"].as<float>();
             cc3d.Restitution = cc3dNode["Restitution"].as<float>();
+        }
+
+        if (auto cylinderNode = entityNode["CylinderCollider3DComponent"])
+        {
+            auto& cylinder = entity.AddComponent<CylinderCollider3DComponent>();
+            const std::string& name = entity.GetComponent<TagComponent>().Tag;
+            ReadOptional(cylinderNode, "Offset", cylinder.Offset);
+            ReadPositive(cylinderNode, "Radius", cylinder.Radius, name);
+            ReadPositive(cylinderNode, "HalfHeight", cylinder.HalfHeight, name);
+            ReadOptional(cylinderNode, "Friction", cylinder.Friction);
+            ReadOptional(cylinderNode, "Restitution", cylinder.Restitution);
+        }
+
+        if (auto meshColliderNode = entityNode["MeshCollider3DComponent"])
+        {
+            auto& meshCollider = entity.AddComponent<MeshCollider3DComponent>();
+            ReadOptional(meshColliderNode, "Convex", meshCollider.Convex);
+            ReadOptional(meshColliderNode, "Friction", meshCollider.Friction);
+            ReadOptional(meshColliderNode, "Restitution", meshCollider.Restitution);
         }
 
         // Model3D

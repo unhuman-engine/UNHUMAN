@@ -30,7 +30,12 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include "UHE/Scene/Terrain.h"
@@ -76,6 +81,8 @@ Scene::Scene() : m_InstanceId(g_NextSceneId++)
     m_registry.storage<BoxCollider3DComponent>();
     m_registry.storage<SphereCollider3DComponent>();
     m_registry.storage<CapsuleCollider3DComponent>();
+    m_registry.storage<CylinderCollider3DComponent>();
+    m_registry.storage<MeshCollider3DComponent>();
     m_registry.storage<ModelNodeComponent>();
     m_registry.storage<RelationshipComponent>();
     m_registry.storage<TerrainComponent>();
@@ -372,6 +379,9 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
             dst.AngularDamping = src.AngularDamping;
             for (int i = 0; i < 6; i++) dst.AllowedDOFs[i] = src.AllowedDOFs[i];
             dst.IsSensor = src.IsSensor;
+            dst.CenterOfMassOffset = src.CenterOfMassOffset;
+            dst.OverrideInertia = src.OverrideInertia;
+            dst.Inertia = src.Inertia;
         }
 
         // Copy BoxCollider3DComponent
@@ -407,6 +417,11 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
             dst.Friction = src.Friction;
             dst.Restitution = src.Restitution;
         }
+        if (srcRegistry.all_of<CylinderCollider3DComponent>(srcEntity))
+            newEntity.AddComponent<CylinderCollider3DComponent>() =
+                srcRegistry.get<CylinderCollider3DComponent>(srcEntity);
+        if (srcRegistry.all_of<MeshCollider3DComponent>(srcEntity))
+            newEntity.AddComponent<MeshCollider3DComponent>() = srcRegistry.get<MeshCollider3DComponent>(srcEntity);
     }
 
     return newScene;
@@ -1893,6 +1908,68 @@ void Scene::RenderRuntimeScene(Timestep ts)
     Renderer3D::EndScene();
 }
 
+namespace
+{
+/// The shape \p settings describe, or null after a warning naming \p entityName when Jolt refuses it.
+JPH::ShapeRefC CreateShape(const JPH::ShapeSettings& settings, const std::string& entityName)
+{
+    JPH::ShapeSettings::ShapeResult result = settings.Create();
+    if (result.HasError())
+    {
+        UHE_CORE_WARN("Physics: '{0}' gets no body: {1}", entityName, result.GetError().c_str());
+        return nullptr;
+    }
+    return result.Get();
+}
+
+/**
+ * The collider of a MeshCollider3DComponent: every mesh of \p model placed by
+ * its node transform and scaled by \p scale, as a hull or as triangles.
+ * Null, with a warning, when there is no geometry to build it from.
+ */
+JPH::ShapeRefC CreateModelShape(const RD3d::Model* model, const glm::vec3& scale, bool convex,
+                                const std::string& entityName)
+{
+    JPH::ConvexHullShapeSettings hull;
+    JPH::MeshShapeSettings mesh;
+    if (model != nullptr)
+    {
+        const glm::mat4 scaled = glm::scale(glm::mat4(1.0f), scale);
+        for (const RD3d::Mesh& node : model->GetMesh())
+        {
+            // A skinned mesh is placed by its joints, not its node: at rest it sits at the model's origin.
+            const glm::mat4 place = node.skinIndex >= 0 ? scaled : scaled * node.LocalTransform;
+            for (const RD3d::Primitive& prim : model->GetGeometry()[node.geometryIndex].primitive)
+            {
+                const auto first = static_cast<JPH::uint32>(mesh.mTriangleVertices.size());
+                for (const RD3d::Vertex& vertex : prim.vertices)
+                {
+                    const glm::vec3 p(place * glm::vec4(vertex.position, 1.0f));
+                    if (convex)
+                        hull.mPoints.emplace_back(p.x, p.y, p.z);
+                    else
+                        mesh.mTriangleVertices.emplace_back(p.x, p.y, p.z);
+                }
+                if (convex)
+                    continue;
+                for (size_t i = 0; i + 2 < prim.indices.size(); i += 3)
+                    mesh.mIndexedTriangles.emplace_back(first + prim.indices[i], first + prim.indices[i + 1],
+                                                        first + prim.indices[i + 2], 0);
+            }
+        }
+    }
+    if (convex ? hull.mPoints.empty() : mesh.mIndexedTriangles.empty())
+    {
+        UHE_CORE_WARN("Physics: '{0}' has a mesh collider but no loaded model geometry; it gets no body", entityName);
+        return nullptr;
+    }
+    if (convex)
+        return CreateShape(hull, entityName);
+    mesh.Sanitize();
+    return CreateShape(mesh, entityName);
+}
+} // namespace
+
 void Scene::OnRuntimeStart()
 {
     // Issue #49: every play session starts at tick 0 with an empty accumulator.
@@ -2002,7 +2079,9 @@ void Scene::OnRuntimeStart()
     {
         auto [transform, rb3d] = view3d.get<TransformComponent, RigidBody3DComponent>(entity);
 
+        const bool dynamic = rb3d.Type == RigidBody3DComponent::BodyType::Dynamic;
         JPH::ShapeRefC shape = nullptr;
+        glm::vec3 offset(0.0f);
         float friction = 0.2f;
         float restitution = 0.0f;
 
@@ -2012,6 +2091,7 @@ void Scene::OnRuntimeStart()
             auto& bc = m_registry.get<BoxCollider3DComponent>(entity);
             glm::vec3 scaleExtents = bc.HalfExtent * transform.Scale;
             shape = new JPH::BoxShape(JPH::Vec3(scaleExtents.x, scaleExtents.y, scaleExtents.z));
+            offset = bc.Offset;
             friction = bc.Friction;
             restitution = bc.Restitution;
         }
@@ -2020,6 +2100,7 @@ void Scene::OnRuntimeStart()
             auto& sc = m_registry.get<SphereCollider3DComponent>(entity);
             float maxScale = std::max(std::max(transform.Scale.x, transform.Scale.y), transform.Scale.z);
             shape = new JPH::SphereShape(sc.Radius * maxScale);
+            offset = sc.Offset;
             friction = sc.Friction;
             restitution = sc.Restitution;
         }
@@ -2028,12 +2109,57 @@ void Scene::OnRuntimeStart()
             auto& cc = m_registry.get<CapsuleCollider3DComponent>(entity);
             float maxScale = std::max(transform.Scale.x, transform.Scale.z);
             shape = new JPH::CapsuleShape(cc.HalfHeight * transform.Scale.y, cc.Radius * maxScale);
+            offset = cc.Offset;
             friction = cc.Friction;
             restitution = cc.Restitution;
+        }
+        else if (m_registry.all_of<CylinderCollider3DComponent>(entity))
+        {
+            auto& cc = m_registry.get<CylinderCollider3DComponent>(entity);
+            const float radius = cc.Radius * std::max(transform.Scale.x, transform.Scale.z);
+            const float halfHeight = cc.HalfHeight * transform.Scale.y;
+            // Jolt rounds the edges by a convex radius that must fit inside the
+            // cylinder: a thin wheel gets a smaller one than the default.
+            const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min(radius, halfHeight));
+            shape = CreateShape(JPH::CylinderShapeSettings(halfHeight, radius, convexRadius),
+                                m_registry.get<TagComponent>(entity).Tag);
+            offset = cc.Offset;
+            friction = cc.Friction;
+            restitution = cc.Restitution;
+        }
+        else if (m_registry.all_of<MeshCollider3DComponent>(entity))
+        {
+            auto& mc = m_registry.get<MeshCollider3DComponent>(entity);
+            const std::string& name = m_registry.get<TagComponent>(entity).Tag;
+            bool convex = mc.Convex;
+            if (!convex && dynamic)
+            {
+                UHE_CORE_WARN("Physics: '{0}' is dynamic and Jolt cannot simulate a triangle mesh; its mesh collider "
+                              "is built as a convex hull",
+                              name);
+                convex = true;
+            }
+            const auto* model = m_registry.try_get<Model3DComponent>(entity);
+            shape = CreateModelShape(model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr,
+                                     transform.Scale, convex, name);
+            friction = mc.Friction;
+            restitution = mc.Restitution;
         }
 
         if (shape)
         {
+            // The offset is in the entity's space, so it scales with the entity like the shape does.
+            if (offset != glm::vec3(0.0f))
+            {
+                const glm::vec3 at = offset * transform.Scale;
+                shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z), JPH::Quat::sIdentity(), shape);
+            }
+            if (dynamic && rb3d.CenterOfMassOffset != glm::vec3(0.0f))
+            {
+                const glm::vec3& com = rb3d.CenterOfMassOffset;
+                shape = new JPH::OffsetCenterOfMassShape(shape, JPH::Vec3(com.x, com.y, com.z));
+            }
+
             JPH::EMotionType motionType = JPH::EMotionType::Static;
             JPH::ObjectLayer layer = 0; // Layers::NON_MOVING
 
@@ -2062,11 +2188,27 @@ void Scene::OnRuntimeStart()
             bodySettings.mLinearDamping = rb3d.LinearDamping;
             bodySettings.mAngularDamping = rb3d.AngularDamping;
             bodySettings.mIsSensor = rb3d.IsSensor;
-            
-            if (rb3d.Type == RigidBody3DComponent::BodyType::Dynamic)
+
+            if (dynamic)
             {
-                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 bodySettings.mMassPropertiesOverride.mMass = rb3d.Mass;
+                if (rb3d.OverrideInertia)
+                {
+                    bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                    bodySettings.mMassPropertiesOverride.mInertia =
+                        JPH::Mat44::sScale(JPH::Vec3(rb3d.Inertia.x, rb3d.Inertia.y, rb3d.Inertia.z));
+                }
+                else
+                {
+                    bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+                }
+            }
+            else if (motionType == JPH::EMotionType::Kinematic && shape->GetType() == JPH::EShapeType::Mesh)
+            {
+                // Triangles have no volume to take a mass from, and Jolt wants one for any moving body; forces
+                // never move a kinematic body, so any valid mass does.
+                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                bodySettings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sOne(), 1.0f);
             }
 
             // The entity rides on the body, so a ray hit (a range sensor) names it.
@@ -2294,5 +2436,8 @@ template <> void Scene::OnComponentAdded<RigidBody3DComponent>(Entity entity, Ri
 template <> void Scene::OnComponentAdded<BoxCollider3DComponent>(Entity entity, BoxCollider3DComponent& component) {};
 template <> void Scene::OnComponentAdded<SphereCollider3DComponent>(Entity entity, SphereCollider3DComponent& component) {};
 template <> void Scene::OnComponentAdded<CapsuleCollider3DComponent>(Entity entity, CapsuleCollider3DComponent& component) {};
+template <>
+void Scene::OnComponentAdded<CylinderCollider3DComponent>(Entity entity, CylinderCollider3DComponent& component) {};
+template <> void Scene::OnComponentAdded<MeshCollider3DComponent>(Entity entity, MeshCollider3DComponent& component) {};
 
 } // namespace UHE

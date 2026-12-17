@@ -136,16 +136,27 @@ float Animator::GetNormalizedTime() const
     return 0.0f;
 }
 std::vector<LightData> LightSystem::ExtractLights(entt::registry&) { return {}; }
-// Terrain meshes: kept on the CPU only (no device to upload to).
+// Kept on the CPU only (no device to upload to), laid out as the real model
+// lays it out: the geometry owns the vertices and the mesh borrows them, so a
+// mesh collider reads it as it would a loaded model.
 bool Model::LoadFromPrimitives(const std::string& name, std::vector<Primitive> primitives,
                                std::vector<Material> materials)
 {
     m_LoadedMaterials = std::move(materials);
+    Geometry geometry;
+    geometry.name = name;
+    for (Primitive& prim : primitives)
+        if (!prim.vertices.empty() && !prim.indices.empty())
+            geometry.primitive.push_back(std::move(prim));
+    if (geometry.primitive.empty())
+        return false;
     Mesh mesh;
     mesh.name = name;
-    mesh.primitive = std::move(primitives);
+    mesh.geometryIndex = m_Geometry.size();
+    mesh.primitive.resize(geometry.primitive.size());
+    m_Geometry.push_back(std::move(geometry));
     m_LoadedMeshes.push_back(std::move(mesh));
-    return !m_LoadedMeshes.back().primitive.empty();
+    return true;
 }
 Model::~Model()
 {

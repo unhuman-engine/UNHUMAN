@@ -464,6 +464,10 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             AddComponentMenuItem<SphereCollider3DComponent>(m_SelectionContext, "Sphere Collider 3D");
         if (match("Capsule Collider 3D"))
             AddComponentMenuItem<CapsuleCollider3DComponent>(m_SelectionContext, "Capsule Collider 3D");
+        if (match("Cylinder Collider 3D"))
+            AddComponentMenuItem<CylinderCollider3DComponent>(m_SelectionContext, "Cylinder Collider 3D");
+        if (match("Mesh Collider 3D"))
+            AddComponentMenuItem<MeshCollider3DComponent>(m_SelectionContext, "Mesh Collider 3D");
         if (match("Animator 3D"))
             AddComponentMenuItem<AnimatorComponent>(m_SelectionContext, "Animator 3D");
         if (match("Audio Source"))
@@ -632,6 +636,14 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             ImGui::DragFloat("##Angular Damping", &components.AngularDamping, 0.01f, 0.0f, 1.0f);
             PropertyLabel("Is Sensor");
             ImGui::Checkbox("##Is Sensor", &components.IsSensor);
+            DrawVec3Control("Center of Mass", components.CenterOfMassOffset);
+            PropertyLabel("Override Inertia", "Use the moments below instead of the inertia the shape and mass give.");
+            ImGui::Checkbox("##Override Inertia", &components.OverrideInertia);
+            if (components.OverrideInertia)
+            {
+                PropertyLabel("Inertia", "Principal moments about the centre of mass along the body axes, kg m^2.");
+                ImGui::DragFloat3("##Inertia", glm::value_ptr(components.Inertia), 0.01f, 0.001f, 10000.0f);
+            }
 
             // Allowed degrees of freedom: one row per kind, one checkbox per axis.
             PropertyLabel("Translation DOF", "Allowed degrees of freedom: translation along X, Y and Z.");
@@ -777,6 +789,34 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.0f, 100.0f);
             PropertyLabel("Half Height");
             ImGui::DragFloat("##Half Height", &components.HalfHeight, 0.01f, 0.0f, 100.0f);
+            PropertyLabel("Friction");
+            ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
+            PropertyLabel("Restitution");
+            ImGui::DragFloat("##Restitution", &components.Restitution, 0.01f, 0.0f, 1.0f);
+        });
+
+    ::UHE::DrawComponents<CylinderCollider3DComponent>(
+        "Cylinder Collider 3D", entity,
+        [](auto& components)
+        {
+            DrawVec3Control("Offset", components.Offset);
+            PropertyLabel("Radius");
+            ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.001f, 100.0f);
+            PropertyLabel("Half Height");
+            ImGui::DragFloat("##Half Height", &components.HalfHeight, 0.01f, 0.001f, 100.0f);
+            PropertyLabel("Friction");
+            ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
+            PropertyLabel("Restitution");
+            ImGui::DragFloat("##Restitution", &components.Restitution, 0.01f, 0.0f, 1.0f);
+        });
+
+    ::UHE::DrawComponents<MeshCollider3DComponent>(
+        "Mesh Collider 3D", entity,
+        [](auto& components)
+        {
+            PropertyLabel("Convex", "A hull around the model's vertices. Off: its triangles, for static and kinematic "
+                                    "bodies only; a dynamic body still gets the hull.");
+            ImGui::Checkbox("##Convex", &components.Convex);
             PropertyLabel("Friction");
             ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
             PropertyLabel("Restitution");

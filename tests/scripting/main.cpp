@@ -679,6 +679,103 @@ end
         check(farPlane == SceneCamera::kDefaultPerspectiveFar, "a format 1 camera with the old value is repaired");
     }
 
+    section("collider shapes and mass properties across save and load");
+    {
+        const std::string path = (g_ScriptDir / "colliders.unhuman").string();
+        {
+            Ref<Scene> source = CreateRef<Scene>();
+            Entity wheel = source->CreateEntity("Wheel");
+            auto& rb = wheel.AddComponent<RigidBody3DComponent>();
+            rb.Type = RigidBody3DComponent::BodyType::Dynamic;
+            rb.CenterOfMassOffset = {0.1f, -0.25f, 0.5f};
+            rb.OverrideInertia = true;
+            rb.Inertia = {0.5f, 2.0f, 0.75f};
+            auto& cylinder = wheel.AddComponent<CylinderCollider3DComponent>();
+            cylinder.Offset = {0.0f, 0.125f, 0.0f};
+            cylinder.Radius = 0.3f;
+            cylinder.HalfHeight = 0.05f;
+            cylinder.Friction = 0.9f;
+            cylinder.Restitution = 0.25f;
+            Entity rock = source->CreateEntity("Rock");
+            auto& mesh = rock.AddComponent<MeshCollider3DComponent>();
+            mesh.Convex = false;
+            mesh.Friction = 0.6f;
+            mesh.Restitution = 0.1f;
+            SceneSerializer(source).Serialize(path);
+        }
+        Ref<Scene> loaded = CreateRef<Scene>();
+        check(SceneSerializer(loaded).Deserialize(path), "the scene loads");
+        auto& registry = loaded->GetRegistry();
+        bool wheelMatches = false;
+        for (auto handle : registry.view<RigidBody3DComponent, CylinderCollider3DComponent>())
+        {
+            const auto& rb = registry.get<RigidBody3DComponent>(handle);
+            const auto& cylinder = registry.get<CylinderCollider3DComponent>(handle);
+            wheelMatches = rb.CenterOfMassOffset == glm::vec3(0.1f, -0.25f, 0.5f) && rb.OverrideInertia &&
+                           rb.Inertia == glm::vec3(0.5f, 2.0f, 0.75f) &&
+                           cylinder.Offset == glm::vec3(0.0f, 0.125f, 0.0f) && cylinder.Radius == 0.3f &&
+                           cylinder.HalfHeight == 0.05f && cylinder.Friction == 0.9f && cylinder.Restitution == 0.25f;
+        }
+        check(wheelMatches, "the cylinder and the mass properties come back as saved");
+        bool rockMatches = false;
+        for (auto handle : registry.view<MeshCollider3DComponent>())
+        {
+            const auto& mesh = registry.get<MeshCollider3DComponent>(handle);
+            rockMatches = !mesh.Convex && mesh.Friction == 0.6f && mesh.Restitution == 0.1f;
+        }
+        check(rockMatches, "the mesh collider comes back as saved");
+
+        // Written before these fields existed, plus sizes no shape can have.
+        const std::string legacyPath = (g_ScriptDir / "colliders-legacy.unhuman").string();
+        {
+            std::ofstream out(legacyPath);
+            out << R"(Scene: Legacy
+Entities:
+  - Entity: 4242
+    TagComponent:
+      Tag: Old
+    RigidBody3DComponent:
+      BodyType: 2
+      Mass: 3
+    CylinderCollider3DComponent:
+      Radius: -1
+      HalfHeight: 0
+    MeshCollider3DComponent: {}
+  - Entity: 4243
+    TagComponent:
+      Tag: Flat
+    RigidBody3DComponent:
+      BodyType: 2
+      OverrideInertia: true
+      Inertia: [1, 0, 1]
+)";
+        }
+        Ref<Scene> legacy = CreateRef<Scene>();
+        check(SceneSerializer(legacy).Deserialize(legacyPath), "an older scene loads");
+        const RigidBody3DComponent bodyDefaults;
+        const CylinderCollider3DComponent cylinderDefaults;
+        const MeshCollider3DComponent meshDefaults;
+        Entity old = legacy->GetEntityWithUUID(4242);
+        Entity flat = legacy->GetEntityWithUUID(4243);
+        const auto* oldBody = old ? old.TryGetComponent<RigidBody3DComponent>() : nullptr;
+        check(oldBody != nullptr && oldBody->Mass == 3.0f &&
+                  oldBody->CenterOfMassOffset == bodyDefaults.CenterOfMassOffset && !oldBody->OverrideInertia &&
+                  oldBody->Inertia == bodyDefaults.Inertia,
+              "a body without mass properties gets the defaults");
+        const auto* oldCylinder = old ? old.TryGetComponent<CylinderCollider3DComponent>() : nullptr;
+        check(oldCylinder != nullptr && oldCylinder->Radius == cylinderDefaults.Radius &&
+                  oldCylinder->HalfHeight == cylinderDefaults.HalfHeight &&
+                  oldCylinder->Friction == cylinderDefaults.Friction,
+              "a cylinder with a negative radius and no height loads with the default size");
+        const auto* oldMesh = old ? old.TryGetComponent<MeshCollider3DComponent>() : nullptr;
+        check(oldMesh != nullptr && oldMesh->Convex == meshDefaults.Convex &&
+                  oldMesh->Friction == meshDefaults.Friction,
+              "an empty mesh collider loads with the defaults");
+        const auto* flatBody = flat ? flat.TryGetComponent<RigidBody3DComponent>() : nullptr;
+        check(flatBody != nullptr && !flatBody->OverrideInertia && flatBody->Inertia == bodyDefaults.Inertia,
+              "an inertia override with a zero moment is dropped");
+    }
+
     section("controller loop");
     {
         // A stand-in for the robotics case: a script that steers an entity

@@ -181,6 +181,12 @@ here. Follow them; if a rule is wrong, change it here first.
   walks the transform tree now (`GetWorldSpaceTransformMatrix`) because the
   render cache is a frame behind. That keeps a run reproducible tick for tick,
   which `tests/scene` checks bit-for-bit.
+- **A mesh collider is built from the model's CPU geometry.**
+  `MeshCollider3DComponent` reads `Model::GetGeometry()` vertices and indices
+  at Play start, so they stay on the CPU after upload as they do with
+  `upload = false`; freeing them once uploaded would leave every mesh
+  collider in the editor without a body. Jolt cannot simulate triangles on a
+  dynamic body: one gets the convex hull instead.
 - **MuJoCo is optional and stays out of libUHE.** `uhe_mujoco`
   (`UHE/src/UHE/Physics/MuJoCo`, built with `-DUHE_MUJOCO=ON` after
   `script/Setup.py --mujoco`) is its own library, like the texture cook's
