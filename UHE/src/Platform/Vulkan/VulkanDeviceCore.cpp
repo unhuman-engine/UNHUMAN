@@ -4,6 +4,7 @@
 
 #include "uhepch.h"
 #include <algorithm>
+#include <format>
 #include "Platform/Vulkan/VulkanBuffer.h"
 #include "Platform/Vulkan/VulkanCoreObjects.h"
 #include "Platform/Vulkan/VulkanDevice.h"
@@ -21,6 +22,21 @@ u32 LargestSampleCount(vk::SampleCountFlags flags)
             return count;
     return 1;
 }
+
+// driverVersion is packed however the vendor likes; these are the packings vulkan.gpuinfo.org decodes.
+std::string DecodeDriverVersion(u32 vendorID, u32 version)
+{
+    constexpr u32 kNvidia = 0x10DE;
+    if (vendorID == kNvidia)
+        return std::format("{}.{}.{}.{}", version >> 22, (version >> 14) & 0xFF, (version >> 6) & 0xFF, version & 0x3F);
+#ifdef UHE_PLATFORM_WINDOWS
+    constexpr u32 kIntel = 0x8086;
+    if (vendorID == kIntel)
+        return std::format("{}.{}", version >> 14, version & 0x3FFF);
+#endif
+    return std::format("{}.{}.{}", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version),
+                       VK_API_VERSION_PATCH(version));
+}
 } // namespace
 
 const DeviceLimits& VulkanDevice::GetLimits() const
@@ -37,6 +53,15 @@ const DeviceLimits& VulkanDevice::GetLimits() const
                        l.VendorID = props.vendorID;
                        l.DeviceID = props.deviceID;
                        l.ApiVersion = props.apiVersion;
+                       if (props.apiVersion >= VK_API_VERSION_1_2)
+                       {
+                           const auto chain =
+                               gpu.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties>();
+                           const auto& driver = chain.get<vk::PhysicalDeviceDriverProperties>();
+                           l.DriverName = driver.driverName.data();
+                           l.DriverInfo = driver.driverInfo.data();
+                       }
+                       l.DriverVersion = DecodeDriverVersion(props.vendorID, props.driverVersion);
                        l.MaxTexture2DSize = limits.maxImageDimension2D;
                        l.MaxTextureArrayLayers = limits.maxImageArrayLayers;
                        l.MaxColorAttachments = limits.maxColorAttachments;

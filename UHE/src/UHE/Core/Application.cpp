@@ -3,7 +3,9 @@
 #include <GLFW/glfw3.h>
 #include <stb_image_write.h>
 #include "UHE/Audio/AudioEngine.h"
+#include "UHE/Core/CrashHandler.h"
 #include "UHE/Core/Log.h"
+#include "UHE/Core/SystemInfo.h"
 #include "UHE/Debug/RenderDoc.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
 #include "UHE/Renderer/PostProcess.h"
@@ -30,6 +32,8 @@ Application::Application(const std::string& name, const WindowProps& window)
 {
     UHE_PROFILE_FUNCTION();
     UHE_CORE_ASSERT(!s_instance, "Application already exists!");
+    // First, so that a crash in anything after it, device creation included, leaves a report.
+    CrashHandler::Install(Log::GetLogDirectory());
     // Before any Vulkan object exists: RenderDoc hooks instance creation.
     RenderDoc::Init();
     // Before any layer exists: ImGui reads it to skip its .ini, so a
@@ -46,6 +50,7 @@ Application::Application(const std::string& name, const WindowProps& window)
     m_Window->SetVSync(false);
 
     Renderer::Init();
+    ReportSystem(&Renderer::GetDevice().GetLimits());
     Renderer2D::Init();
     Renderer3D::Init();
     Physics::PhysicsSystem3D::Init();

@@ -296,6 +296,13 @@ here. Follow them; if a rule is wrong, change it here first.
   continuation: the job that finished the group is still inside it until then.
   The deque is Chase–Lev with seq_cst operations instead of fences, because
   TSan (which CI runs on `tests/jobsystem`) does not model fences.
+- **What a crash report reads is prepared before the crash.** The Linux
+  handler runs inside a signal handler: it may only `open`, `write` and
+  `backtrace` into fixed buffers, so the system section and the log ring
+  (`Log::ForEachRecentLine`) are plain arrays filled ahead of time. Never
+  format, allocate or lock in `CrashHandler.cpp`'s handlers; a crash inside
+  `malloc` would deadlock there instead of reporting. `tests/crash` runs a
+  probe that crashes for real and reads the report.
 - **Behaviour lives in `UHE/src/UHE`; apps compose layers.** `sandbox`,
   `UHEGAME`, `UHE_EDITOR`, `UHE_RUNTIME` and `UHE_SERVER` are composition
   roots, not engines.

@@ -271,6 +271,9 @@ struct DeviceLimits
     u32 VendorID = 0;
     u32 DeviceID = 0;
     u32 ApiVersion = 0; ///< VK_MAKE_API_VERSION packing
+    std::string DriverName;    ///< e.g. "NVIDIA", "radv"; empty below Vulkan 1.2
+    std::string DriverInfo;    ///< the driver's own version text, e.g. "Mesa 24.1.0"
+    std::string DriverVersion; ///< driverVersion decoded with the vendor's packing
 
     u32 MaxTexture2DSize = 0;
     u32 MaxTextureArrayLayers = 0;

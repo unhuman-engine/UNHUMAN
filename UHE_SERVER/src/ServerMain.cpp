@@ -20,7 +20,9 @@
 #include "UHE/AssetsManager/Project.h"
 #include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Core/CommandLine.h"
+#include "UHE/Core/CrashHandler.h"
 #include "UHE/Core/Log.h"
+#include "UHE/Core/SystemInfo.h"
 #include "UHE/Scene/Components.h"
 #include "UHE/Scene/Scene.h"
 #include "UHE/Scripting/ScriptEngine.h"
@@ -168,5 +170,7 @@ int main(int argc, char** argv)
     FileSystem::Get().Initialize(argv[0]);
     CommandLine::Init(argc, argv);
     Log::Init();
+    CrashHandler::Install(Log::GetLogDirectory());
+    ReportSystem(nullptr);
     return Run();
 }

@@ -32,6 +32,23 @@ Thank you for your interest in contributing! To keep the codebase clean, perform
 5. **`file:line` references in docs are snapshots.** Re-verify before acting on one, and update the
    doc's status block when the referenced code changes shape.
 
+## Reporting a crash
+
+The editor, the runtime and `UHE_SERVER` write a report when they crash, and print its path on stderr
+(`UHE crashed; report written to ...`). It lands in the `logs/` folder beside `console.log`: the app's folder
+(`UHE_EDITOR/logs` in a source checkout, `logs/` in an exported game), or the working directory when the app
+finds no assets folder:
+
+- `crash-<UTC time>.txt`: the signal or exception, a backtrace, the machine (OS, CPU, memory, build, GPU and
+  driver) and the last 200 log lines. On Windows a `crash-<UTC time>.dmp` minidump sits beside it.
+- `console.log` is the session that crashed until the next launch moves it to `console.1.log`. Five files of up
+  to 64 MiB each are kept, `console.log` to `console.4.log`: the last five sessions, or fewer when a session
+  logged more than 64 MiB and went on in a new file.
+
+Attach the crash report, the minidump if there is one, and the `console*.log` of that session to the issue,
+with what you were doing. The `[SYSTEM]` lines at the top of every log describe the machine for a bug that
+is not a crash.
+
 ## Contributor License Agreement
 
 Before your first pull request can be merged you must accept the

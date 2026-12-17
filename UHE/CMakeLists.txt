@@ -128,6 +128,11 @@ if(WIN32)
     target_link_libraries(UHE PRIVATE ws2_32)
 endif()
 
+# The crash handler's backtrace symbols and minidumps.
+if(WIN32)
+    target_link_libraries(UHE PRIVATE dbghelp)
+endif()
+
 if(WIN32)
     set(SLANG_BIN_DIR "${SLANG_DIR}/bin")
 else()
