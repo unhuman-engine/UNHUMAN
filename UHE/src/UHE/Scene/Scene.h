@@ -179,6 +179,15 @@ public:
     [[nodiscard]] SimulationClock& GetSimulationClock() { return m_SimulationClock; }
     [[nodiscard]] const SimulationClock& GetSimulationClock() const { return m_SimulationClock; }
 
+    /**
+     * @brief The seed every random stream of a run derives from (each script's `math.random`).
+     *
+     * Runtime state, not saved with the scene, read when scripts start: set it
+     * before OnRuntimeStart. It is 0 unless set, so editor Play repeats too.
+     */
+    void SetSeed(u64 seed) { m_Seed = seed; }
+    [[nodiscard]] u64 GetSeed() const { return m_Seed; }
+
     void OnRuntimeStart();
     void OnRuntimeStop();
 
@@ -341,6 +350,7 @@ private:
 
     // Issue #49: simulated time, decoupled from the render delta.
     SimulationClock m_SimulationClock;
+    u64 m_Seed = 0;
     // Local transforms of the entities the simulation moves (2D and 3D bodies
     // that are not static) as they were before the most recent tick; rendering
     // blends from these to the current ones. Refilled every tick into the same

@@ -137,6 +137,7 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
     newScene->m_ViewportHeight = other->m_ViewportHeight;
     newScene->m_RenderSettings = other->m_RenderSettings;
     newScene->m_PhysicsSettings = other->m_PhysicsSettings;
+    newScene->m_Seed = other->m_Seed;
 
     auto& srcRegistry = other->m_registry;
     auto& dstRegistry = newScene->m_registry;
@@ -304,9 +305,9 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
             // The authored graph is copied; its compiled runtime is rebuilt by
             // the first update of the new scene.
             dst.Graph = src.Graph;
-            // Note: Animator itself needs to be recreated since it depends on the ModelData instance,
-            // but we can just share it or let it re-initialize in OnUpdate. We'll copy the ref.
-            dst.Animator = src.Animator;
+            // A copy of the source's player, not the same one: a run advances
+            // it, and the source must start the next run where it was.
+            dst.Animator = src.Animator ? CreateRef<RD3d::Animator>(*src.Animator) : nullptr;
         }
 
         // Copy DirectionalLightComponent

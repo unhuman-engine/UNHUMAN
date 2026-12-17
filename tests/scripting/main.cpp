@@ -9,8 +9,9 @@
 // frames, the entity API a script drives (transform, name, find, spawn,
 // destroy), a controller loop that converges on a target, an error being logged
 // and disabling one instance without touching the frame, a missing file, hot
-// reload restarting an instance, `Enabled = false` pausing one, and the script
-// surviving a scene save/load round trip.
+// reload restarting an instance, `Enabled = false` pausing one, the script
+// surviving a scene save/load round trip, and `math.random` drawing from a
+// seeded stream per instance, so a headless run repeats and resets exactly.
 
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <lua.hpp>
 #include <sstream>
 #include <string>
 #include "UHE/AssetsManager/Project.h"
@@ -619,6 +621,55 @@ end
                 check(midway != hash, "and a different state gives a different hash");
             }
         }
+        {
+            // A script shoves a box at random every tick, so where it ends up
+            // is a function of the seed.
+            std::ofstream script(project.AssetPath / "Scripts" / "Shove.lua");
+            script << "function OnUpdate(self, dt)\n"
+                      "    self:ApplyForce(math.random(-50, 50), math.random() * 20, math.random(-50, 50))\n"
+                      "end\n";
+        }
+        {
+            Ref<Scene> source = CreateRef<Scene>();
+            Entity floor = source->CreateEntity("Floor");
+            floor.GetComponent<TransformComponent>().Translation = {0.0f, -0.5f, 0.0f};
+            floor.AddComponent<RigidBody3DComponent>();
+            floor.AddComponent<BoxCollider3DComponent>().HalfExtent = {50.0f, 0.5f, 50.0f};
+            Entity box = source->CreateEntity("Box");
+            box.GetComponent<TransformComponent>().Translation = {0.0f, 0.5f, 0.0f};
+            box.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Dynamic;
+            box.AddComponent<BoxCollider3DComponent>();
+            box.AddComponent<ScriptComponent>().ScriptPath = "Scripts/Shove.lua";
+            SceneSerializer(source).Serialize((project.AssetPath / "Scenes" / "Shove.unhuman").string());
+        }
+        const std::filesystem::path shove = "Assets/Scenes/Shove.unhuman";
+        const auto finalHash = [&](u64 seed)
+        {
+            std::unique_ptr<SimSession> session = SimSession::Open(project, shove, error, seed);
+            if (!session)
+                return u64{0};
+            session->Step(120);
+            return session->GetStateHash();
+        };
+        const u64 seven = finalHash(7);
+        check(seven != 0 && finalHash(7) == seven, "two sessions with the same seed end in the same state");
+        check(finalHash(8) != seven, "a different seed ends in a different one");
+        {
+            std::unique_ptr<SimSession> session = SimSession::Open(project, shove, error, 3);
+            check(session != nullptr, "a session opens with a seed: " + error);
+            if (session)
+            {
+                session->Step(120);
+                session->Reset(7);
+                check(session->GetTick() == 0 && session->GetScene().GetSeed() == 7,
+                      "Reset goes back to tick 0 with the new seed");
+                session->Step(120);
+                check(session->GetStateHash() == seven, "and then runs bit for bit as a fresh Open with that seed");
+                session->Reset(7);
+                session->Step(120);
+                check(session->GetStateHash() == seven, "every time it is reset");
+            }
+        }
         error.clear();
         check(SimSession::Open(project, "Assets/Scenes/Missing.unhuman", error) == nullptr &&
                   error.find("Missing.unhuman") != std::string::npos,
@@ -629,6 +680,131 @@ end
               "a project with no start scene says so");
         check(engine.ErroredInstanceCount() == 0, "nothing errored");
         g_StubHasDevice = true;
+    }
+
+    section("math.random keeps Lua 5.4's semantics");
+    {
+        check(engine.Run("for _ = 1, 1000 do local x = math.random() "
+                         "assert(math.type(x) == 'float' and x >= 0 and x < 1) end",
+                         "random_float"),
+              "random() is a float in [0, 1)");
+        check(engine.Run("local seen = {} for _ = 1, 1000 do local x = math.random(6) "
+                         "assert(math.type(x) == 'integer' and x >= 1 and x <= 6) seen[x] = true end "
+                         "assert(#seen == 6)",
+                         "random_m"),
+              "random(m) is an integer in [1, m] and reaches every one");
+        check(engine.Run("for _ = 1, 1000 do local x = math.random(-3, 3) assert(x >= -3 and x <= 3) end "
+                         "assert(math.random(5, 5) == 5) "
+                         "assert(math.type(math.random(math.mininteger, math.maxinteger)) == 'integer')",
+                         "random_mn"),
+              "random(m, n) is an integer in [m, n], across the whole integer range too");
+        check(engine.Run("local a, b = math.random(0), math.random(0) "
+                         "assert(math.type(a) == 'integer' and a ~= b)",
+                         "random_0"),
+              "random(0) is a whole random integer");
+
+        const auto fails = [&engine](const std::string& call, const std::string& message)
+        { return !engine.Run(call, "random_error") && engine.LastError().find(message) != std::string::npos; };
+        check(fails("math.random(2, 1)", "interval is empty"), "an empty interval is an error");
+        check(fails("math.random(-5)", "interval is empty"), "and so is random(m) with m < 1");
+        check(fails("math.random(1.5)", "number has no integer representation"), "a fraction is an error");
+        check(fails("math.random(1, 2, 3)", "wrong number of arguments"), "three arguments are an error");
+        check(fails("math.randomseed(0.5)", "number has no integer representation"), "randomseed takes integers only");
+
+        check(engine.Run("local a, b = math.randomseed(42, 7) assert(a == 42 and b == 7) "
+                         "local x = math.random(0) math.randomseed(42, 7) assert(math.random(0) == x)",
+                         "randomseed"),
+              "randomseed returns its seeds and makes the stream repeat");
+
+        // Upstream's generator in an untouched VM, for a seed both are given:
+        // the same numbers, float bits and the rejection loop of a range
+        // whose size is not a power of two included.
+        const std::string draws = "math.randomseed(42, 7) local t = {} for _ = 1, 50 do "
+                                  "t[#t + 1] = string.format('%a', math.random()) t[#t + 1] = math.random(1000) "
+                                  "t[#t + 1] = math.random(-1000000, 3) t[#t + 1] = math.random(1, 8) "
+                                  "t[#t + 1] = math.random(0) end return table.concat(t, ' ')";
+        // String keys hash with the VM's seed, which the vendored build fixes,
+        // so pairs() visits them in one order in every VM and every process.
+        const std::string order = "local t = {} for i = 1, 64 do t['key' .. i] = i end "
+                                  "local keys = {} for k in pairs(t) do keys[#keys + 1] = k end "
+                                  "return table.concat(keys, ' ')";
+        lua_State* stock = luaL_newstate();
+        luaL_openlibs(stock);
+        const auto stockResult = [stock](const std::string& chunk)
+        {
+            std::string result;
+            if (luaL_dostring(stock, chunk.c_str()) == LUA_OK)
+                result = lua_tostring(stock, -1);
+            lua_settop(stock, 0);
+            return result;
+        };
+        const std::string stockDraws = stockResult(draws);
+        const std::string stockOrder = stockResult(order);
+        check(!stockDraws.empty() &&
+                  engine.Run("local got = (function() " + draws + " end)() assert(got == '" + stockDraws + "', got)",
+                             "random_stock"),
+              "math.randomseed(n) gives the numbers stock Lua 5.4 gives");
+        check(!stockOrder.empty() &&
+                  engine.Run("local got = (function() " + order + " end)() assert(got == '" + stockOrder + "', got)",
+                             "pairs_order"),
+              "pairs() visits string keys in the same order in two VMs");
+        lua_close(stock);
+    }
+
+    section("each script draws from its own seeded stream");
+    {
+        const std::string draw = WriteScript("draw.lua", R"(
+function OnCreate(self)
+    self:SetPosition(math.random(), math.random(), math.random())
+end
+)");
+        Ref<Scene> source = CreateRef<Scene>();
+        SpawnScripted(*source, "First", draw);
+        // A run plays a copy, as editor Play and a session do: the UUIDs stay.
+        const auto play = [&source](u64 seed)
+        {
+            Ref<Scene> run = Scene::Copy(source);
+            run->SetSeed(seed);
+            Start(*run);
+            return run;
+        };
+        const auto firstDraw = [&play](u64 seed)
+        {
+            Ref<Scene> run = play(seed);
+            const glm::vec3 drawn = PositionOf(*run, "First");
+            run->OnRuntimeStop();
+            return drawn;
+        };
+
+        const glm::vec3 alone = firstDraw(0);
+        check(alone.x >= 0.0f && alone.x < 1.0f && firstDraw(0) == alone,
+              "the same seed and entity draw the same numbers");
+        check(firstDraw(1) != alone, "another seed draws others");
+
+        SpawnScripted(*source, "Second", draw);
+        Ref<Scene> both = play(0);
+        check(PositionOf(*both, "First") == alone, "a script added on another entity leaves this one's numbers alone");
+        check(PositionOf(*both, "Second") != alone, "and draws its own");
+        engine.ReloadAll(*both);
+        check(PositionOf(*both, "First") == alone, "a reloaded script starts its stream again");
+        both->OnRuntimeStop();
+
+        Scene scene;
+        SpawnScripted(scene, "Reseeded", WriteScript("reseed.lua", R"(
+function OnCreate(self)
+    local first = math.random(0)
+    math.randomseed(7)
+    local a, b = math.random(0), math.random()
+    math.randomseed(7)
+    assert(math.random(0) == a and math.random() == b, 'randomseed(7) did not repeat')
+    math.randomseed()
+    assert(math.random(0) == first, 'randomseed() did not go back to the engine seed')
+end
+)"));
+        Start(scene);
+        check(engine.ErroredInstanceCount() == 0,
+              "math.randomseed makes a script's stream repeat, and with no seed restarts it");
+        scene.OnRuntimeStop();
     }
 
     section("camera far plane across save and load");

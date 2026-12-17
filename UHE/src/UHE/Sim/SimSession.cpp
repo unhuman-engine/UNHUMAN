@@ -28,8 +28,9 @@ HeadlessEngine::~HeadlessEngine()
 }
 
 std::unique_ptr<SimSession> SimSession::Open(const ProjectInfo& project, const std::filesystem::path& scenePath,
-                                             std::string& error)
+                                             std::string& error, u64 seed)
 {
+    // Before the scene is read: its models resolve through the mount.
     Project::Mount(project, FileSystem::Get().GetRootPath() / "assets");
 
     std::filesystem::path path = scenePath;
@@ -48,19 +49,41 @@ std::unique_ptr<SimSession> SimSession::Open(const ProjectInfo& project, const s
         return nullptr;
     }
 
-    Ref<Scene> scene = CreateRef<Scene>();
-    if (!SceneSerializer(scene).Deserialize(path.string()))
+    Ref<Scene> loaded = CreateRef<Scene>();
+    if (!SceneSerializer(loaded).Deserialize(path.string()))
     {
         error = "could not load the scene '" + path.string() + "'";
         return nullptr;
     }
-    scene->OnRuntimeStart();
-    return std::unique_ptr<SimSession>(new SimSession(std::move(scene), std::move(path)));
+    std::unique_ptr<SimSession> session(new SimSession(project, std::move(loaded), std::move(path)));
+    session->Start(seed);
+    return session;
 }
 
-SimSession::SimSession(Ref<Scene> scene, std::filesystem::path scenePath)
-    : m_Scene(std::move(scene)), m_ScenePath(std::move(scenePath))
+SimSession::SimSession(ProjectInfo project, Ref<Scene> loaded, std::filesystem::path scenePath)
+    : m_Project(std::move(project)), m_Loaded(std::move(loaded)), m_ScenePath(std::move(scenePath))
 {
+}
+
+void SimSession::MountProject() const
+{
+    Project::Mount(m_Project, FileSystem::Get().GetRootPath() / "assets");
+}
+
+void SimSession::Start(u64 seed)
+{
+    MountProject();
+    m_Scene = Scene::Copy(m_Loaded);
+    m_Scene->SetSeed(seed);
+    m_Scene->OnRuntimeStart();
+}
+
+void SimSession::Reset(u64 seed)
+{
+    m_Scene->OnRuntimeStop();
+    // Released before the copy is made: two worlds would be alive at once for nothing.
+    m_Scene.reset();
+    Start(seed);
 }
 
 SimSession::~SimSession()
@@ -70,6 +93,8 @@ SimSession::~SimSession()
 
 void SimSession::Step(u32 ticks)
 {
+    // A script loads, or hot-reloads, on the tick that first runs it.
+    MountProject();
     m_Scene->AdvanceTicks(ticks);
 }
 

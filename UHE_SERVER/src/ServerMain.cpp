@@ -1,14 +1,16 @@
 // UHE_SERVER: plays a project's scene with no window, no GPU and no audio.
 //
-//   UHE_SERVER -project <folder> [-scene <file>] [-ticks N | -seconds S] [-realtime] [-report S]
+//   UHE_SERVER -project <folder> [-scene <file>] [-ticks N | -seconds S] [-seed N] [-realtime] [-report S]
 //
 // With -ticks or -seconds it runs that much simulated time as fast as the CPU
 // allows and exits, printing the rate and a hash of the final state: what a
 // CI job, a benchmark or a batch of training rollouts wants. Without either
 // it runs until Ctrl+C or SIGTERM, which is the shape of a game server.
-// -realtime holds the simulation to the wall clock instead of racing it.
+// -seed picks the run's random streams (0 by default): the same seed gives the
+// same state hash. -realtime holds the simulation to the wall clock instead of racing it.
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -52,6 +54,23 @@ std::optional<double> PositiveOption(const char* name, bool& ok)
     return value;
 }
 
+/// The -seed option, 0 when absent; false in \p ok when it is not a whole number that fits 64 bits.
+u64 SeedOption(bool& ok)
+{
+    const std::string text = CommandLine::GetValue("seed");
+    u64 seed = 0;
+    if (text.empty())
+        return seed;
+    const char* last = text.data() + text.size();
+    const auto [end, failure] = std::from_chars(text.data(), last, seed);
+    if (failure != std::errc() || end != last)
+    {
+        UHE_CORE_ERROR("[SERVER] -seed needs a whole number from 0 to 18446744073709551615, not '{0}'", text);
+        ok = false;
+    }
+    return seed;
+}
+
 int Run()
 {
     const std::filesystem::path root = CommandLine::GetValue("project");
@@ -73,6 +92,7 @@ int Run()
     const std::optional<double> ticksOption = PositiveOption("ticks", optionsOk);
     const std::optional<double> secondsOption = PositiveOption("seconds", optionsOk);
     const double reportEvery = PositiveOption("report", optionsOk).value_or(5.0);
+    const u64 seed = SeedOption(optionsOk);
     if (!optionsOk)
         return 1;
     if (ticksOption && secondsOption)
@@ -83,7 +103,7 @@ int Run()
     const bool realtime = CommandLine::HasFlag("realtime");
 
     HeadlessEngine engine;
-    std::unique_ptr<SimSession> session = SimSession::Open(project, CommandLine::GetValue("scene"), error);
+    std::unique_ptr<SimSession> session = SimSession::Open(project, CommandLine::GetValue("scene"), error, seed);
     if (!session)
     {
         UHE_CORE_ERROR("[SERVER] {0}", error);
@@ -137,7 +157,7 @@ int Run()
     const double rate = wall > 0.0 ? static_cast<double>(ticks) / wall : 0.0;
     UHE_CORE_INFO("[SERVER] done: {0} ticks, {1:.2f} s simulated in {2:.2f} s, {3:.0f} ticks/s ({4:.1f}x real time)",
                   ticks, session->GetSimulatedSeconds(), wall, rate, rate * step);
-    UHE_CORE_INFO("[SERVER] state hash {0:016x}, {1} script error(s)", session->GetStateHash(),
+    UHE_CORE_INFO("[SERVER] seed {0}, state hash {1:016x}, {2} script error(s)", seed, session->GetStateHash(),
                   ScriptEngine::Get().ErroredInstanceCount());
     return 0;
 }

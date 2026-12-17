@@ -193,9 +193,21 @@ The sandbox does not open `io`, `os`, `package` or `debug` (except possibly
 `debug.traceback`), and removes `loadfile`, `dofile` and `load`. Only `math`,
 `string`, `table`, `utf8` and `coroutine`, plus the engine API, are reachable.
 
-For determinism, note that `pairs()` iteration order is not stable. Either
-document that ordered iteration uses arrays, or provide a deterministic iterator.
-Scripts should read time from the engine, not the wall clock.
+`math.random` is not Lua's clock-seeded generator. Each script instance has its
+own `math` table whose `random` and `randomseed` draw from a stream of their own:
+upstream's xoshiro256** with Lua 5.4's arguments, ranges and errors, seeded from
+the scene's seed (`Scene::SetSeed`, 0 unless set) and the entity's UUID through
+SplitMix64. Adding a script elsewhere does not change an instance's numbers, a
+hot reload starts its stream again, `math.randomseed(n)` gives the numbers stock
+Lua gives for `n`, and `math.randomseed()` with no argument goes back to the
+engine's seed instead of the clock. Code run outside an instance (`Run`) shares
+one stream seeded with 0.
+
+`pairs()` order is not part of the language, but in this build it repeats:
+the vendored Lua fixes its string hash seed (`UHE/vendor/lua/README.vendor.md`),
+so string keys are visited in the same order in every process. Keys that are
+tables, functions or userdata still hash by address; iterate an array when the
+order matters. Scripts should read time from the engine, not the wall clock.
 
 ## Hot reload
 

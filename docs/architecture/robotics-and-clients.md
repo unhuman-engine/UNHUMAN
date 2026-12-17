@@ -126,8 +126,18 @@ CI or by hand.
   frame rate.
 - One physics island per env, stepped on a pinned thread count, so results do not
   depend on how many cores the machine has.
-- Randomness (domain randomisation) goes through one seeded stream per env, never
-  through `rand()`/global state.
+- Randomness goes through seeded streams, never through `rand()`/global state.
+  A scene has a seed (`Scene::SetSeed`, runtime state, 0 unless set); every
+  script's `math.random` is its own stream derived from it and the entity's
+  UUID ([scripting](scripting.md#errors-sandboxing-determinism)).
+  `SimSession::Open(..., seed)` and `UHE_SERVER -seed N` set it, and the
+  server prints it with the final state hash.
+- `SimSession::Reset(seed)` starts the next episode without reading the scene
+  again: the session keeps the scene as loaded and plays a `Scene::Copy` of it,
+  the first run included, so a reset with seed N is bit for bit a fresh `Open`
+  with seed N.
+- Entities a script spawns at run time get a fresh random UUID, which
+  `GetStateHash` mixes in: a scene that spawns hashes differently in every process.
 - Determinism is tested, not assumed: a golden run (same seed, same actions, same
   final pose) is part of the test suite from P1 on.
 

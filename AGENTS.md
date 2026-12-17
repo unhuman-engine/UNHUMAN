@@ -220,6 +220,13 @@ here. Follow them; if a rule is wrong, change it here first.
 - **A script error must not be a build or startup failure.** `tests/scripting`
   covers the lifecycle, the API, errors and hot reload with no GPU, because all of
   it is logic.
+- **A run is a function of its scene and its seed.** Each script's
+  `math.random` is its own stream from `Scene::GetSeed()` and the entity UUID,
+  and the vendored Lua's string hash seed is fixed so `pairs()` order repeats
+  across processes; never seed anything from the clock or an address.
+  `SimSession` plays a `Scene::Copy` of the loaded scene and `Reset` plays
+  another, so a field `Scene::Copy` leaves out is lost to the server and to
+  every reset, not only to editor Play.
 
 ## Validation is a gate, not a log
 

@@ -51,6 +51,11 @@ list(REMOVE_ITEM LUA_SOURCES ${LUA_SRC_DIR}/lua.c)
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC ${LUA_SRC_DIR})
 
+# A fixed string hash seed instead of one from the clock and ASLR: scripts
+# iterate tables with pairs(), and a run must repeat in another process.
+# README.vendor.md says why that is safe here.
+target_compile_definitions(lua PRIVATE LUA_USER_H="${CMAKE_CURRENT_SOURCE_DIR}/uhe_lua_user.h")
+
 # The C sources are third-party and warning-clean only under their own flags.
 if(MSVC)
     target_compile_options(lua PRIVATE /W0)

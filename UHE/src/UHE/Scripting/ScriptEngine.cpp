@@ -23,9 +23,11 @@
 // clang-format on
 
 #include <GLFW/glfw3.h>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <new>
 #include <system_error>
 
 namespace UHE
@@ -92,6 +94,8 @@ struct ScriptEngine::Impl
     sol::function Traceback;
     /// @brief Read-only view of the globals every script environment falls back to.
     sol::table SharedGlobals;
+    /// @brief The math library behind the shared proxy; each instance sees a copy (InstanceMath).
+    sol::table MathLibrary;
 
     /// @brief VM instructions one outermost script call may run; 0 disables the limit.
     u64 InstructionBudget = ScriptEngine::kDefaultInstructionBudget;
@@ -146,6 +150,145 @@ void BudgetHook(lua_State* state, lua_Debug* /*ar*/)
         std::snprintf(limit, sizeof(limit), "%llu", static_cast<unsigned long long>(impl->InstructionBudget));
         luaL_error(state, "script exceeded its instruction budget (%s instructions)", limit);
     }
+}
+
+/**
+ * @brief The state behind a `math.random`: Lua 5.4's own xoshiro256**, seeded
+ *        and projected into a range exactly as lmathlib.c does.
+ *
+ * Lua seeds its generator from the clock when the VM opens; this one is seeded
+ * by the engine, so a run repeats. Being upstream's algorithm,
+ * `math.randomseed(n)` gives the numbers it gives in any other Lua 5.4.
+ */
+struct RandomStream
+{
+    std::array<u64, 4> State;
+    std::array<u64, 2> Seed; ///< what `math.randomseed()` with no argument goes back to
+};
+
+u64 RotateLeft(u64 value, int bits)
+{
+    return (value << bits) | (value >> (64 - bits));
+}
+
+u64 NextRandom(RandomStream& stream)
+{
+    std::array<u64, 4>& s = stream.State;
+    const u64 result = RotateLeft(s[1] * 5, 7) * 9;
+    const u64 t = s[1] << 17;
+    s[2] ^= s[0];
+    s[3] ^= s[1];
+    s[1] ^= s[2];
+    s[0] ^= s[3];
+    s[2] ^= t;
+    s[3] = RotateLeft(s[3], 45);
+    return result;
+}
+
+void SeedRandom(RandomStream& stream, u64 seed1, u64 seed2)
+{
+    stream.State[0] = seed1;
+    stream.State[1] = 0xff; // never an all-zero state
+    stream.State[2] = seed2;
+    stream.State[3] = 0;
+    // Upstream discards these to spread the seed over the whole state.
+    for (int i = 0; i < 16; ++i)
+    {
+        NextRandom(stream);
+    }
+}
+
+/// SplitMix64's output function: spreads a seed or a UUID over all 64 bits.
+u64 SplitMix64(u64 value)
+{
+    u64 z = value + 0x9e3779b97f4a7c15ull;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+/// `math.random`, with Lua 5.4's arguments, ranges and errors. No object with
+/// a destructor lives in this frame: luaL_error unwinds it with longjmp.
+int MathRandom(lua_State* state)
+{
+    auto* stream = static_cast<RandomStream*>(lua_touserdata(state, lua_upvalueindex(1)));
+    u64 value = NextRandom(*stream);
+    lua_Integer low = 1;
+    lua_Integer up = 0;
+    switch (lua_gettop(state))
+    {
+        case 0:
+            // The top 53 bits, as a float in [0, 1).
+            lua_pushnumber(state, static_cast<lua_Number>(value >> 11) * 0x1.0p-53);
+            return 1;
+        case 1:
+            up = luaL_checkinteger(state, 1);
+            if (up == 0)
+            {
+                lua_pushinteger(state, static_cast<lua_Integer>(value));
+                return 1;
+            }
+            break;
+        case 2:
+            low = luaL_checkinteger(state, 1);
+            up = luaL_checkinteger(state, 2);
+            break;
+        default:
+            return luaL_error(state, "wrong number of arguments");
+    }
+    luaL_argcheck(state, low <= up, 1, "interval is empty");
+
+    // Into [0, up - low] without bias: keep the bits of the smallest 2^b - 1
+    // that covers it, and draw again while the value lands above.
+    const u64 span = static_cast<u64>(up) - static_cast<u64>(low);
+    u64 mask = span;
+    for (int shift = 1; shift < 64; shift <<= 1)
+    {
+        mask |= mask >> shift;
+    }
+    value &= mask;
+    while (value > span)
+    {
+        value = NextRandom(*stream) & mask;
+    }
+    const u64 drawn = value + static_cast<u64>(low); // wraps like Lua's unsigned arithmetic
+    lua_pushinteger(state, static_cast<lua_Integer>(drawn));
+    return 1;
+}
+
+/// `math.randomseed([n1 [, n2]])`: restarts the stream, with no argument from
+/// the seed the engine gave it, and returns the two seeds like Lua 5.4 does.
+int MathRandomseed(lua_State* state)
+{
+    auto* stream = static_cast<RandomStream*>(lua_touserdata(state, lua_upvalueindex(1)));
+    u64 seed1 = stream->Seed[0];
+    u64 seed2 = stream->Seed[1];
+    if (!lua_isnone(state, 1))
+    {
+        seed1 = static_cast<u64>(luaL_checkinteger(state, 1));
+        seed2 = static_cast<u64>(luaL_optinteger(state, 2, 0));
+    }
+    SeedRandom(*stream, seed1, seed2);
+    lua_pushinteger(state, static_cast<lua_Integer>(seed1));
+    lua_pushinteger(state, static_cast<lua_Integer>(seed2));
+    return 2;
+}
+
+/// Sets `random` and `randomseed` on \p library, both drawing from one new
+/// stream seeded with (\p seed1, \p seed2).
+void InstallRandom(lua_State* state, const sol::table& library, u64 seed1, u64 seed2)
+{
+    library.push(state);
+    auto* stream = new (lua_newuserdatauv(state, sizeof(RandomStream), 0)) RandomStream{};
+    stream->Seed[0] = seed1;
+    stream->Seed[1] = seed2;
+    SeedRandom(*stream, seed1, seed2);
+    lua_pushvalue(state, -1);
+    lua_pushcclosure(state, &MathRandom, 1);
+    lua_setfield(state, -3, "random");
+    lua_pushcclosure(state, &MathRandomseed, 1);
+    lua_setfield(state, -2, "randomseed");
+    lua_pop(state, 1);
 }
 
 /**
@@ -331,6 +474,27 @@ sol::table MakeEntityTable(ScriptEngine::Impl& impl, Scene& scene, entt::entity 
     return self;
 }
 
+/**
+ * @brief The `math` an instance sees: the library with a `random` and a
+ *        `randomseed` of its own, seeded from the scene's seed and the entity's UUID.
+ *
+ * One stream per instance, so a script added to another entity, or a change in
+ * the order scripts run, leaves this one's numbers alone. Like the instance's
+ * globals the table is its own, so it is a plain copy rather than a read-only
+ * proxy; a reload builds it again, which restarts the stream.
+ */
+sol::table InstanceMath(ScriptEngine::Impl& impl, Scene& scene, entt::entity handle)
+{
+    sol::table math = impl.Lua.create_table();
+    for (const auto& [key, value] : impl.MathLibrary)
+    {
+        math.raw_set(key, value);
+    }
+    const u64 id = scene.GetRegistry().get<IDComponent>(handle).ID;
+    InstallRandom(impl.Lua.lua_state(), math, SplitMix64(scene.GetSeed()), SplitMix64(id));
+    return math;
+}
+
 sol::protected_function HookOf(ScriptEngine::Impl& impl, const sol::environment& env, const char* name)
 {
     const sol::object hook = env[name];
@@ -452,6 +616,7 @@ bool LoadInstance(ScriptEngine::Impl& impl, ScriptEngine::Impl::Instance& instan
     // collide and only what the script defines is visible to the engine.
     sol::environment env(impl.Lua, sol::create, impl.SharedGlobals);
     env["_G"] = env; // `_G.x = 1` stays inside this script
+    env["math"] = InstanceMath(impl, *instance.Scene_, instance.Entity);
     // Text only: Lua does not verify precompiled bytecode, and a crafted binary
     // chunk can corrupt the VM, which would make the sandbox meaningless.
     sol::load_result loaded = impl.Lua.load(source, "@" + resolved, sol::load_mode::text);
@@ -1447,6 +1612,11 @@ void ScriptEngine::Init()
 
     BindApi(*m_Impl);
 
+    // Lua seeds math.random from the clock; every stream here is seeded by the
+    // engine. This one serves code that runs outside an instance (Run, RunFile).
+    m_Impl->MathLibrary = m_Impl->Lua["math"];
+    InstallRandom(m_Impl->Lua.lua_state(), m_Impl->MathLibrary, 0, 0);
+
     // Seal the shared globals last, so the engine API is sealed with them.
     {
         sol::protected_function_result sealed =
@@ -1493,6 +1663,7 @@ void ScriptEngine::Shutdown()
     m_Impl->EntityMethods = sol::table();
     m_Impl->Traceback = sol::function();
     m_Impl->SharedGlobals = sol::table();
+    m_Impl->MathLibrary = sol::table();
     m_Impl->ActiveScene = nullptr;
 
     // Close the VM here, not when the static ScriptEngine dies at exit: by then
