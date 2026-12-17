@@ -2,6 +2,7 @@
 #include "VulkanPhysicalDevice.h"
 #include <stdexcept>
 #include <vulkan/vulkan_raii.hpp>
+#include "UHE/RHI/RHICore.h"
 
 namespace UHE::RHI::VULKAN
 {
@@ -59,20 +60,26 @@ void VulkanPhysicalDevice::initPhysicalDevice(VulkanInstance& m_Vkinstance)
 
 bool VulkanPhysicalDevice::IsDeviceSuitable(const vk::raii::PhysicalDevice& device) const
 {
-    bool supportsVulkan1_3 = device.getProperties().apiVersion >= VK_API_VERSION_1_3;
-    auto queueFamilies = device.getQueueFamilyProperties();
-    bool supportsGraphics = false;
-    for (const auto& qfp : queueFamilies)
+    const vk::PhysicalDeviceProperties properties = device.getProperties();
+    // Every missing requirement is named: a user whose GPU is turned down has
+    // to learn which one from the log, not from "no suitable GPU".
+    bool suitable = true;
+    const auto reject = [&](const char* reason)
     {
-        if (qfp.queueFlags & vk::QueueFlagBits::eGraphics)
-        {
-            supportsGraphics = true;
-            break;
-        }
-    }
+        UHE_CORE_WARN("Vulkan: skipping '{}': {}", properties.deviceName.data(), reason);
+        suitable = false;
+    };
 
-    auto availableExtensions = device.enumerateDeviceExtensionProperties();
-    bool supportsAllRequiredExtensions = std::ranges::all_of(
+    if (properties.apiVersion < VK_API_VERSION_1_3)
+        reject("the driver reports a Vulkan version below 1.3");
+
+    const auto queueFamilies = device.getQueueFamilyProperties();
+    if (!std::ranges::any_of(queueFamilies, [](const auto& qfp)
+                             { return static_cast<bool>(qfp.queueFlags & vk::QueueFlagBits::eGraphics); }))
+        reject("no graphics queue");
+
+    const auto availableExtensions = device.enumerateDeviceExtensionProperties();
+    const bool supportsAllRequiredExtensions = std::ranges::all_of(
         requiredDeviceExtension,
         [&availableExtensions](const char* requiredDeviceExtensionName)
         {
@@ -80,6 +87,8 @@ bool VulkanPhysicalDevice::IsDeviceSuitable(const vk::raii::PhysicalDevice& devi
                 availableExtensions, [&requiredDeviceExtensionName](const auto& extensionProperties)
                 { return strcmp(extensionProperties.extensionName, requiredDeviceExtensionName) == 0; });
         });
+    if (!supportsAllRequiredExtensions)
+        reject("a required device extension is missing");
 
     auto features =
         device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features,
@@ -95,16 +104,19 @@ bool VulkanPhysicalDevice::IsDeviceSuitable(const vk::raii::PhysicalDevice& devi
         v12.descriptorBindingStorageBufferUpdateAfterBind && v12.descriptorBindingSampledImageUpdateAfterBind &&
         v12.shaderSampledImageArrayNonUniformIndexing;
     if (!supportsBindless)
-    {
-        UHE_CORE_WARN("Vulkan: skipping '{}': no bindless descriptor indexing, which the renderer requires",
-                      device.getProperties().deviceName.data());
-    }
+        reject("no bindless descriptor indexing, which the renderer requires");
+    if (!features.get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering)
+        reject("no dynamic rendering");
+    if (!features.get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState)
+        reject("no extended dynamic state");
 
-    bool supportsRequiredFeatures =
-        supportsBindless && features.get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering &&
-        features.get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState;
+    // Vulkan guarantees only 128 bytes. The scene's colour pass pushes more
+    // than that on every draw, so a device below it would build pipelines the
+    // driver rejects and draw nothing.
+    if (properties.limits.maxPushConstantsSize < kRequiredPushConstantBytes)
+        reject("fewer push-constant bytes than the 3D renderer uses per draw");
 
-    return supportsVulkan1_3 && supportsGraphics && supportsAllRequiredExtensions && supportsRequiredFeatures;
+    return suitable;
 }
 
 i32 VulkanPhysicalDevice::RateDevice(const vk::raii::PhysicalDevice& device) const

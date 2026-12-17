@@ -31,6 +31,9 @@ using DescriptorSetHandle = struct DescriptorSetHandle_T*;
 inline constexpr u32 kRemaining = ~0u;
 /// A buffer range up to the end of the buffer.
 inline constexpr u64 kWholeSize = ~0ull;
+/// Push-constant bytes a device must offer: the 3D colour pass's per-draw
+/// block (Basic3D.slang). Optional passes that need more check for themselves.
+inline constexpr u32 kRequiredPushConstantBytes = 208;
 
 // ── Barriers ────────────────────────────────────────────────────────────────
 
