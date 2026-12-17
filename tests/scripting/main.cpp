@@ -13,6 +13,7 @@
 // surviving a scene save/load round trip, and `math.random` drawing from a
 // seeded stream per instance, so a headless run repeats and resets exactly.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -22,6 +23,7 @@
 #include <lua.hpp>
 #include <sstream>
 #include <string>
+#include <vector>
 #include "UHE/AssetsManager/Project.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
 #include "UHE/Scene/Components.h"
@@ -530,6 +532,108 @@ end
         ScriptEngine::Get().OnSceneStop(*scene);
         scene->OnRuntimeStop();
         check(engine.ErroredInstanceCount() == 0, "the call on an entity without a body did not error");
+    }
+
+    section("contact hooks");
+    {
+        // Every hook appends a line to the report, from its own side of the contact.
+        const std::string logHooks = R"(
+local function log(line)
+    local report = Find("Report")
+    report:SetText(report:GetText() .. line .. ";")
+end
+
+function OnCollisionEnter(self, other, contact)
+    log(string.format("%s enter %s %.2f %.1f %.0f", self:GetName(), other:GetName(), contact.normal.y,
+                      contact.point.y, contact.speed))
+end
+function OnCollisionExit(self, other) log(self:GetName() .. " exit " .. other:GetName()) end
+function OnTriggerEnter(self, other) log(self:GetName() .. " trigger-enter " .. other:GetName()) end
+function OnTriggerExit(self, other) log(self:GetName() .. " trigger-exit " .. other:GetName()) end
+)";
+        const std::string logger = WriteScript("contacts.lua", logHooks);
+        // Lands, rests, then is thrown up off the floor.
+        const std::string thrown = WriteScript("thrown.lua", logHooks + R"(
+function OnUpdate(self, dt)
+    self.ticks = (self.ticks or 0) + 1
+    if self.ticks == 200 then self:SetLinearVelocity(0, 8, 0) end
+end
+)");
+        const std::string bomb = WriteScript("bomb.lua", R"(
+function OnCollisionEnter(self, other, contact) error("boom on " .. other:GetName()) end
+)");
+        const std::string kamikaze = WriteScript("kamikaze.lua", R"(
+function OnCollisionEnter(self, other, contact) self:Destroy() end
+)");
+        const std::string crusher = WriteScript("crusher.lua", logHooks + R"(
+local enter = OnCollisionEnter
+function OnCollisionEnter(self, other, contact)
+    enter(self, other, contact)
+    if other:GetName() == "Victim" then other:Destroy() end
+end
+)");
+
+        Ref<Scene> scene = CreateRef<Scene>();
+        const auto body = [&](const std::string& name, const std::string& script, glm::vec3 position,
+                              RigidBody3DComponent::BodyType type, glm::vec3 halfExtent)
+        {
+            Entity entity = script.empty() ? scene->CreateEntity(name) : SpawnScripted(*scene, name, script);
+            entity.GetComponent<TransformComponent>().Translation = position;
+            entity.AddComponent<RigidBody3DComponent>().Type = type;
+            entity.AddComponent<BoxCollider3DComponent>().HalfExtent = halfExtent;
+            return entity;
+        };
+        using BodyType = RigidBody3DComponent::BodyType;
+        body("Floor", logger, {0.0f, 0.0f, 0.0f}, BodyType::Static, {20.0f, 0.5f, 20.0f}); // top at 0.5
+        body("Crate", thrown, {-4.0f, 3.0f, 0.0f}, BodyType::Dynamic, glm::vec3(0.5f));
+        body("Bomb", bomb, {0.0f, 3.0f, 0.0f}, BodyType::Dynamic, glm::vec3(0.5f));
+        body("Kamikaze", kamikaze, {4.0f, 3.0f, 0.0f}, BodyType::Dynamic, glm::vec3(0.5f));
+        body("Victim", logger, {8.0f, 1.5f, 0.0f}, BodyType::Static, glm::vec3(0.5f));
+        body("Crusher", crusher, {8.0f, 4.0f, 0.0f}, BodyType::Dynamic, glm::vec3(0.4f));
+        body("Sensor", logger, {12.0f, 2.0f, 0.0f}, BodyType::Static, {1.0f, 0.25f, 1.0f})
+            .GetComponent<RigidBody3DComponent>()
+            .IsSensor = true;
+        Entity ball = SpawnScripted(*scene, "Ball", logger);
+        ball.GetComponent<TransformComponent>().Translation = {12.0f, 4.0f, 0.0f};
+        ball.AddComponent<RigidBody3DComponent>().Type = BodyType::Dynamic;
+        ball.AddComponent<SphereCollider3DComponent>().Radius = 0.25f;
+        Entity report = scene->CreateEntity("Report");
+        report.AddComponent<UITextComponent>().Text.clear();
+
+        Start(*scene);
+        Step(*scene, 1.0f / 120.0f, 240);
+        const std::string text = report.GetComponent<UITextComponent>().Text;
+        std::cout << "  hooks reported: " << text << "\n";
+        std::vector<std::string> lines;
+        std::istringstream split(text);
+        for (std::string line; std::getline(split, line, ';');)
+            lines.push_back(line);
+        const auto count = [&](const std::string& line) { return std::count(lines.begin(), lines.end(), line); };
+        const auto index = [&](const std::string& line)
+        { return std::find(lines.begin(), lines.end(), line) - lines.begin(); };
+
+        // A 2 m drop lands at sqrt(2 g h) = 6.3 m/s, on the floor's top face.
+        check(count("Crate enter Floor 1.00 0.5 6") == 1 && count("Floor enter Crate -1.00 0.5 6") == 1,
+              "OnCollisionEnter runs once on each side, naming the other; the normal points away from it");
+        check(count("Crate exit Floor") == 1 && count("Floor exit Crate") == 1 &&
+                  index("Crate exit Floor") > index("Crate enter Floor 1.00 0.5 6"),
+              "OnCollisionExit runs once on each side when the crate is thrown off the floor");
+        check(count("Ball trigger-enter Sensor") == 1 && count("Sensor trigger-enter Ball") == 1 &&
+                  count("Ball trigger-exit Sensor") == 1 && count("Sensor trigger-exit Ball") == 1 &&
+                  index("Ball trigger-exit Sensor") > index("Ball trigger-enter Sensor"),
+              "a ball falling through a sensor gets OnTriggerEnter, then OnTriggerExit, on both sides");
+        check(text.find("Sensor enter") == std::string::npos && text.find("Ball enter Sensor") == std::string::npos,
+              "and no collision hooks with the sensor");
+        check(count("Floor enter Bomb -1.00 0.5 6") == 1, "a hook that errors does not stop the other side's");
+        check(engine.ErroredInstanceCount() == 1 && engine.LastError().find("OnCollisionEnter") != std::string::npos &&
+                  engine.LastError().find("boom on Floor") != std::string::npos,
+              "and disables only its own instance, with the hook named");
+        check(!HasEntity(*scene, "Kamikaze") && text.find("Floor exit Kamikaze") == std::string::npos,
+              "a hook that destroys its own entity is safe; the Exit naming it is skipped");
+        check(!HasEntity(*scene, "Victim") && text.find("Floor enter Crusher") != std::string::npos,
+              "a hook that destroys the other entity is safe, and the destroyer lands on the floor later");
+        ScriptEngine::Get().OnSceneStop(*scene);
+        scene->OnRuntimeStop();
     }
 
     section("headless session: a project's scene with no device");

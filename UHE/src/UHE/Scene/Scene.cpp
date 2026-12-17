@@ -1774,6 +1774,9 @@ void Scene::StepSimulation()
         }
     }
 
+    // After the poses are written back: a hook sees where the contact left its entity.
+    ScriptEngine::Get().OnContactEvents(*this);
+
     m_SimulationClock.OnTickCompleted();
     // A manual step shows exactly the tick it produced; the next frame-driven
     // update turns blending back on.

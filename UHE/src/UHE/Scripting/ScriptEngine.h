@@ -79,6 +79,19 @@ public:
     /// and failing the same way as OnUIClick.
     void OnSequenceEvent(Scene& scene, u32 entityId, const std::string& name);
 
+    /**
+     * @brief Calls the contact hooks for the 3D contacts of \p scene's last
+     *        physics step (Scene::GetContactEvents), on both entities' scripts.
+     *
+     * `OnCollisionEnter(self, other, contact)`, `OnCollisionExit(self, other)`,
+     * `OnTriggerEnter(self, other)` and `OnTriggerExit(self, other)`; `contact`
+     * holds the world `point`, the `normal` pointing away from `other`, and the
+     * impact `speed`. A call whose entity or `other` no longer exists, one a
+     * hook earlier in the tick destroyed included, is skipped. Skipped and
+     * failing the same way as OnUIClick.
+     */
+    void OnContactEvents(Scene& scene);
+
     /// Calls `OnDestroy` on every instance belonging to \p scene and forgets it.
     void OnSceneStop(Scene& scene);
 

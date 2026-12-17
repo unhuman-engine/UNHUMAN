@@ -181,6 +181,13 @@ here. Follow them; if a rule is wrong, change it here first.
   walks the transform tree now (`GetWorldSpaceTransformMatrix`) because the
   render cache is a frame behind. That keeps a run reproducible tick for tick,
   which `tests/scene` checks bit-for-bit.
+- **Contacts reach the game after the step, sorted.** Jolt calls the
+  `ContactListener` from its worker threads, in an order that changes from
+  run to run; `PhysicsSystem3D` only buffers there and builds
+  `GetContactEvents` once `Update` returns, in body-id order. Nothing touches
+  the scene or a script from a callback. Jolt also ends a body's contacts
+  when it falls asleep: a pair whose bodies both rest stays touching, or every
+  box that settles would leave the floor.
 - **A mesh collider is built from the model's CPU geometry.**
   `MeshCollider3DComponent` reads `Model::GetGeometry()` vertices and indices
   at Play start, so they stay on the CPU after upload as they do with

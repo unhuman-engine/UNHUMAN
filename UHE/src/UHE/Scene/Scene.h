@@ -242,6 +242,19 @@ public:
     /// The scene's physics system. Scripts drive rigid bodies through it
     /// (velocity and force), so it is reachable rather than private.
     [[nodiscard]] Physics::PhysicsSystem3D& GetPhysicsSystem3D() { return m_PhysicsSystem3D; }
+    /**
+     * @brief The 3D contacts the last StepSimulation began and ended, in a
+     *        deterministic order (Physics::PhysicsSystem3D::GetContactEvents).
+     *
+     * Replaced by the next tick, so a native consumer that wants every event
+     * reads after each StepSimulation. Scripts get them as hooks
+     * (ScriptEngine::OnContactEvents). An Exit may name an entity destroyed
+     * since: check before using it.
+     */
+    [[nodiscard]] std::span<const Physics::ContactEvent> GetContactEvents() const
+    {
+        return m_PhysicsSystem3D.GetContactEvents();
+    }
 
     /// @brief What the editor viewport draws besides the scene itself (Blender's "overlays").
     struct EditorOverlays

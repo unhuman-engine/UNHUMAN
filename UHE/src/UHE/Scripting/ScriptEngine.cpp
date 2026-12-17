@@ -69,6 +69,10 @@ struct ScriptEngine::Impl
         sol::protected_function OnDestroy;
         sol::protected_function OnClick;         ///< game UI: the entity's button was clicked
         sol::protected_function OnSequenceEvent; ///< the entity's sequence passed an event key
+        sol::protected_function OnCollisionEnter; ///< Physics::ContactEvent, for both entities
+        sol::protected_function OnCollisionExit;
+        sol::protected_function OnTriggerEnter;
+        sol::protected_function OnTriggerExit;
         bool Started = false;
         bool Errored = false;
         /// Released while a hook was running: stopped, invisible to every query,
@@ -652,6 +656,10 @@ bool LoadInstance(ScriptEngine::Impl& impl, ScriptEngine::Impl::Instance& instan
     instance.OnDestroy = HookOf(impl, env, "OnDestroy");
     instance.OnClick = HookOf(impl, env, "OnClick");
     instance.OnSequenceEvent = HookOf(impl, env, "OnSequenceEvent");
+    instance.OnCollisionEnter = HookOf(impl, env, "OnCollisionEnter");
+    instance.OnCollisionExit = HookOf(impl, env, "OnCollisionExit");
+    instance.OnTriggerEnter = HookOf(impl, env, "OnTriggerEnter");
+    instance.OnTriggerExit = HookOf(impl, env, "OnTriggerExit");
     instance.ResolvedPath = resolved;
     instance.SourceTime = ModificationTime(resolved);
     return true;
@@ -777,6 +785,52 @@ void RestartInstance(ScriptEngine::Impl& impl, u32 id)
     ++instance.ReloadCount;
     UHE_CORE_INFO("[script] reloaded {0} for {1}", instance.Path, DescribeEntity(*instance.Scene_, instance.Entity));
     StartInstance(impl, instance);
+}
+
+/// Calls \p self's hook for one contact event with \p other. \p normal points away from \p other.
+void CallContactHook(ScriptEngine::Impl& impl, Scene& scene, const Physics::ContactEvent& event, entt::entity self,
+                     entt::entity other, const glm::vec3& normal)
+{
+    const entt::registry& registry = scene.GetRegistry();
+    if (!registry.valid(self) || !registry.valid(other))
+        return;
+    const auto* component = registry.try_get<ScriptComponent>(self);
+    if (component == nullptr || !component->Enabled)
+        return;
+    const auto it = impl.Instances.find(component->RuntimeIndex);
+    if (it == impl.Instances.end())
+        return;
+    using Instance = ScriptEngine::Impl::Instance;
+    Instance& instance = it->second;
+
+    // Indexed by Physics::ContactEvent::Type.
+    static constexpr std::pair<sol::protected_function Instance::*, const char*> kHooks[] = {
+        {&Instance::OnCollisionEnter, " OnCollisionEnter"},
+        {&Instance::OnCollisionExit, " OnCollisionExit"},
+        {&Instance::OnTriggerEnter, " OnTriggerEnter"},
+        {&Instance::OnTriggerExit, " OnTriggerExit"},
+    };
+    const auto& [member, name] = kHooks[static_cast<size_t>(event.Kind)];
+    sol::protected_function& hook = instance.*member;
+    if (instance.Dead || instance.Errored || !instance.Started || instance.Scene_ != &scene || !hook.valid())
+        return;
+
+    impl.ActiveScene = &scene;
+    HookScope scope(impl);
+    const sol::table otherTable = MakeEntityTable(impl, scene, other);
+    sol::protected_function_result result;
+    if (event.Kind == Physics::ContactEvent::Type::CollisionEnter)
+    {
+        const sol::table contact =
+            impl.Lua.create_table_with("point", ToVec3(event.Point), "normal", ToVec3(normal), "speed", event.Speed);
+        result = hook(instance.Self, otherTable, contact);
+    }
+    else
+    {
+        result = hook(instance.Self, otherTable);
+    }
+    if (!result.valid())
+        MarkErrored(impl, instance, ReportFailure(impl, DescribeEntity(scene, self) + name, result));
 }
 
 void BindApi(ScriptEngine::Impl& impl)
@@ -1880,6 +1934,21 @@ void ScriptEngine::OnSequenceEvent(Scene& scene, u32 entityId, const std::string
     if (!result.valid())
         MarkErrored(*m_Impl, instance,
                     ReportFailure(*m_Impl, DescribeEntity(scene, handle) + " OnSequenceEvent", result));
+}
+
+void ScriptEngine::OnContactEvents(Scene& scene)
+{
+    if (!m_Impl->Initialized)
+        return;
+    // Read in place: a hook can destroy entities but not step the physics, so the events stay put.
+    for (const Physics::ContactEvent& event : scene.GetContactEvents())
+    {
+        const auto a = static_cast<entt::entity>(event.EntityA);
+        const auto b = static_cast<entt::entity>(event.EntityB);
+        // The event's normal points away from A: A's hook gets it reversed.
+        CallContactHook(*m_Impl, scene, event, a, b, -event.Normal);
+        CallContactHook(*m_Impl, scene, event, b, a, event.Normal);
+    }
 }
 
 void ScriptEngine::OnSceneStop(Scene& scene)

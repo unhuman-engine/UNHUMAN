@@ -386,6 +386,224 @@ static void TestFixedStepDeterminism()
     stepped->OnRuntimeStop();
 }
 
+// --- 3D contact events: one Enter and one Exit per body pair, in a fixed order ---
+struct TickEvent
+{
+    u64 Tick = 0;
+    Physics::ContactEvent Event;
+};
+
+static Entity AddContactBox(Scene& scene, const std::string& name, const glm::vec3& position,
+                            RigidBody3DComponent::BodyType type, const glm::vec3& halfExtent)
+{
+    Entity e = scene.CreateEntity(name);
+    e.GetComponent<TransformComponent>().Translation = position;
+    e.AddComponent<RigidBody3DComponent>().Type = type;
+    e.AddComponent<BoxCollider3DComponent>().HalfExtent = halfExtent;
+    return e;
+}
+
+/// Runs \p ticks ticks and returns every contact event, with the tick it came in.
+static std::vector<TickEvent> StepRecording(Scene& scene, int ticks)
+{
+    std::vector<TickEvent> events;
+    for (int i = 0; i < ticks; ++i)
+    {
+        scene.StepSimulation();
+        for (const Physics::ContactEvent& event : scene.GetContactEvents())
+            events.push_back({scene.GetSimulationClock().GetTickIndex(), event});
+    }
+    return events;
+}
+
+static bool Between(const Physics::ContactEvent& event, Entity a, Entity b)
+{
+    const auto x = static_cast<u32>(a);
+    const auto y = static_cast<u32>(b);
+    return (event.EntityA == x && event.EntityB == y) || (event.EntityA == y && event.EntityB == x);
+}
+
+static bool IsAwake(Scene& scene, Entity e)
+{
+    return scene.GetPhysicsSystem3D().GetBodyInterface()->IsActive(
+        JPH::BodyID(e.GetComponent<RigidBody3DComponent>().RuntimeBodyID));
+}
+
+static void TestContactEvents()
+{
+    std::cout << "[contact events]\n";
+    using Type = Physics::ContactEvent::Type;
+    using BodyType = RigidBody3DComponent::BodyType;
+    const glm::vec3 floorHalf{10.0f, 0.5f, 10.0f}; // top face at y = 0.5
+    const glm::vec3 crateHalf{0.5f};
+
+    {
+        // A crate dropped from 2 m above the floor lands at sqrt(2 g h).
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity floor = AddContactBox(*scene, "Floor", {0.0f, 0.0f, 0.0f}, BodyType::Static, floorHalf);
+        Entity crate = AddContactBox(*scene, "Crate", {0.0f, 3.0f, 0.0f}, BodyType::Dynamic, crateHalf);
+        scene->OnRuntimeStart();
+        const std::vector<TickEvent> landing = StepRecording(*scene, 360);
+        CHECK(landing.size() == 1 && landing[0].Event.Kind == Type::CollisionEnter &&
+                  Between(landing[0].Event, crate, floor),
+              "a crate dropped on the floor gives one Enter and nothing else while it settles");
+        CHECK(!IsAwake(*scene, crate), "the crate fell asleep touching the floor without an Exit");
+        if (!landing.empty())
+        {
+            const Physics::ContactEvent& hit = landing[0].Event;
+            const glm::vec3 up = hit.EntityA == static_cast<u32>(crate) ? -hit.Normal : hit.Normal;
+            std::cout << "  landing: speed " << hit.Speed << ", point (" << hit.Point.x << ", " << hit.Point.y << ", "
+                      << hit.Point.z << "), normal towards the crate (" << up.x << ", " << up.y << ", " << up.z
+                      << ")\n";
+            CHECK(up.y > 0.999f, "the normal points from the floor to the crate");
+            CHECK(std::fabs(hit.Speed - std::sqrt(2.0f * 9.81f * 2.0f)) < 0.3f, "the speed is the impact speed");
+            CHECK(std::fabs(hit.Point.y - 0.5f) < 0.05f && std::fabs(hit.Point.x) < 0.05f &&
+                      std::fabs(hit.Point.z) < 0.05f,
+                  "the point is the centre of the face on the floor");
+        }
+
+        scene->GetPhysicsSystem3D().GetBodyInterface()->SetLinearVelocity(
+            JPH::BodyID(crate.GetComponent<RigidBody3DComponent>().RuntimeBodyID), JPH::Vec3(0.0f, 8.0f, 0.0f));
+        const std::vector<TickEvent> lift = StepRecording(*scene, 30);
+        CHECK(lift.size() == 1 && lift[0].Event.Kind == Type::CollisionExit && Between(lift[0].Event, crate, floor),
+              "lifting the sleeping crate away gives one Exit");
+        scene->OnRuntimeStop();
+    }
+
+    {
+        // A ball falling through a sensor slab triggers it and is not stopped.
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity sensor = AddContactBox(*scene, "Sensor", {0.0f, 2.0f, 0.0f}, BodyType::Static, {2.0f, 0.5f, 2.0f});
+        sensor.GetComponent<RigidBody3DComponent>().IsSensor = true;
+        Entity ball = scene->CreateEntity("Ball");
+        ball.GetComponent<TransformComponent>().Translation = {0.0f, 5.0f, 0.0f};
+        ball.AddComponent<RigidBody3DComponent>().Type = BodyType::Dynamic;
+        ball.AddComponent<SphereCollider3DComponent>().Radius = 0.25f;
+        scene->OnRuntimeStart();
+        const std::vector<TickEvent> events = StepRecording(*scene, 240);
+        CHECK(events.size() == 2 && events[0].Event.Kind == Type::TriggerEnter &&
+                  events[1].Event.Kind == Type::TriggerExit && Between(events[0].Event, ball, sensor) &&
+                  Between(events[1].Event, ball, sensor) && events[0].Tick < events[1].Tick,
+              "a ball falling through a sensor gives TriggerEnter, then TriggerExit, and no collision");
+        CHECK(ball.GetComponent<TransformComponent>().Translation.y < 0.0f, "and falls on through it");
+        scene->OnRuntimeStop();
+    }
+
+    // Destroying an entity ends its contacts on the next tick, awake or asleep.
+    for (const int settleTicks : {60, 360})
+    {
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity floor = AddContactBox(*scene, "Floor", {0.0f, 0.0f, 0.0f}, BodyType::Static, floorHalf);
+        Entity crate = AddContactBox(*scene, "Crate", {0.0f, 1.5f, 0.0f}, BodyType::Dynamic, crateHalf);
+        scene->OnRuntimeStart();
+        const std::vector<TickEvent> landed = StepRecording(*scene, settleTicks);
+        const bool awake = IsAwake(*scene, crate);
+        scene->DestroyEntity(crate);
+        const std::vector<TickEvent> after = StepRecording(*scene, 1);
+        const std::vector<TickEvent> later = StepRecording(*scene, 120);
+        const std::string when = awake ? "an awake crate" : "a sleeping crate";
+        CHECK(landed.size() == 1 && awake == (settleTicks == 60),
+              when + ": the crate landed and is in the state tested");
+        CHECK(after.size() == 1 && after[0].Event.Kind == Type::CollisionExit && Between(after[0].Event, crate, floor),
+              when + " destroyed on the floor gives one Exit on the next tick");
+        CHECK(!scene->GetRegistry().valid(static_cast<entt::entity>(crate)) && floor.IsValid(),
+              "which names the destroyed entity and the live floor");
+        CHECK(later.empty(), "and no stale pair: nothing after it");
+        scene->OnRuntimeStop();
+        CHECK(scene->GetContactEvents().empty(), "stopping Play drops the events");
+    }
+
+    {
+        // A ball lands on a sleeping crate: the crate wakes, and its contact with the floor does not end.
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity floor = AddContactBox(*scene, "Floor", {0.0f, 0.0f, 0.0f}, BodyType::Static, floorHalf);
+        Entity crate = AddContactBox(*scene, "Crate", {0.0f, 1.0f, 0.0f}, BodyType::Dynamic, crateHalf);
+        Entity ball = scene->CreateEntity("Ball");
+        ball.GetComponent<TransformComponent>().Translation = {0.1f, 40.0f, 0.0f};
+        ball.AddComponent<RigidBody3DComponent>().Type = BodyType::Dynamic;
+        ball.AddComponent<SphereCollider3DComponent>().Radius = 0.25f;
+        scene->OnRuntimeStart();
+        std::vector<TickEvent> events = StepRecording(*scene, 240);
+        const bool slept = !IsAwake(*scene, crate);
+        const std::vector<TickEvent> hit = StepRecording(*scene, 240);
+        events.insert(events.end(), hit.begin(), hit.end());
+        const auto count = [&](Type kind, Entity a, Entity b)
+        {
+            return std::count_if(events.begin(), events.end(),
+                                 [&](const TickEvent& e) { return e.Event.Kind == kind && Between(e.Event, a, b); });
+        };
+        CHECK(slept && count(Type::CollisionEnter, ball, crate) == 1,
+              "the ball hit the crate after the crate fell asleep");
+        CHECK(count(Type::CollisionEnter, crate, floor) == 1 && count(Type::CollisionExit, crate, floor) == 0,
+              "waking the crate does not end and restart its contact with the floor");
+        scene->OnRuntimeStop();
+    }
+
+    {
+        // Many contacts in the same ticks, reported by Jolt's worker threads in any order.
+        auto run = []
+        {
+            Ref<Scene> scene = CreateRef<Scene>();
+            AddContactBox(*scene, "Floor", {0.0f, 0.0f, 0.0f}, BodyType::Static, {10.0f, 0.5f, 10.0f});
+            AddContactBox(*scene, "Gate", {0.0f, 2.0f, 0.0f}, BodyType::Static, {8.0f, 0.1f, 8.0f})
+                .GetComponent<RigidBody3DComponent>()
+                .IsSensor = true;
+            for (int i = 0; i < 8; ++i)
+                for (int level = 0; level < 3; ++level)
+                    AddContactBox(*scene, "Crate", {-7.0f + 2.0f * static_cast<float>(i), 3.0f + 1.5f * level, 0.0f},
+                                  BodyType::Dynamic, glm::vec3(0.5f));
+            scene->OnRuntimeStart();
+            const std::vector<TickEvent> events = StepRecording(*scene, 240);
+
+            // Every Enter, then every Exit, each by body pair (Jolt's lower id first): the order a replay sees.
+            const auto keyOf = [&](const Physics::ContactEvent& event)
+            {
+                const auto bodyOf = [&](u32 entity)
+                {
+                    return scene->GetRegistry()
+                        .get<RigidBody3DComponent>(static_cast<entt::entity>(entity))
+                        .RuntimeBodyID;
+                };
+                const bool ending = event.Kind == Type::CollisionExit || event.Kind == Type::TriggerExit;
+                return std::tuple{ending, bodyOf(event.EntityA), bodyOf(event.EntityB)};
+            };
+            bool ordered = true;
+            for (size_t i = 0; i < events.size(); ++i)
+            {
+                const auto key = keyOf(events[i].Event);
+                ordered = ordered && std::get<1>(key) < std::get<2>(key);
+                if (i > 0 && events[i - 1].Tick == events[i].Tick)
+                    ordered = ordered && keyOf(events[i - 1].Event) < keyOf(events[i].Event);
+            }
+            scene->OnRuntimeStop();
+            return std::pair{events, ordered};
+        };
+        const auto [first, firstOrdered] = run();
+        const auto [second, secondOrdered] = run();
+
+        size_t busiest = 0;
+        for (size_t i = 0; i < first.size();)
+        {
+            size_t end = i;
+            while (end < first.size() && first[end].Tick == first[i].Tick)
+                ++end;
+            busiest = std::max(busiest, end - i);
+            i = end;
+        }
+        std::cout << "  " << first.size() << " events, at most " << busiest << " in one tick\n";
+        const auto same = [](const TickEvent& a, const TickEvent& b)
+        {
+            return a.Tick == b.Tick && a.Event.Kind == b.Event.Kind && a.Event.EntityA == b.Event.EntityA &&
+                   a.Event.EntityB == b.Event.EntityB && a.Event.Point == b.Event.Point &&
+                   a.Event.Normal == b.Event.Normal && a.Event.Speed == b.Event.Speed; // bit-exact
+        };
+        CHECK(busiest >= 8, "several contacts begin in the same tick");
+        CHECK(firstOrdered && secondOrdered, "a tick's events are Enters then Exits, each by body pair");
+        CHECK(first.size() == second.size() && std::equal(first.begin(), first.end(), second.begin(), same),
+              "two identical runs give identical event sequences");
+    }
+}
+
 // The scene camera's clip planes, as the serializer and the inspector read them.
 static void TestSceneCameraClipPlanes()
 {
@@ -1288,6 +1506,7 @@ int main()
     TestStaleRelationships();
     TestSimulationClock();
     TestFixedStepDeterminism();
+    TestContactEvents();
 
     Physics::PhysicsSystem3D::Shutdown();
 
