@@ -101,6 +101,14 @@ jobs:
           grep -F " 0 script error(s)" server.log || { echo "A script failed"; exit 1; }
           if grep -E "\[error\]" server.log; then echo "The server logged errors"; exit 1; fi
 
+      # The C API (UHE/src/UHE/Sim/SimApi.h) from Python: the package loads
+      # the libUHE just built, and its tests fly the drone scene generated above.
+      - name: Python package
+        working-directory: python
+        run: |
+          python -m pip install -e .[test]
+          UHE_LIBRARY=$GITHUB_WORKSPACE/bin/Release-linux-x64/libUHE.so python -m pytest -q
+
       # The editor bundle (editor, runtime, tools, assets, example projects)
       # and PondDemo exported as a game, each as a folder and a .zip. The zips
       # are what is uploaded: they keep the executables' permissions.

@@ -13,21 +13,13 @@
 // sol2 is a large template library: it is included here and nowhere else, so no
 // engine header and no other translation unit pays for it.
 #define SOL_ALL_SAFETIES_ON 1
-#include <sol/sol.hpp>
-
-// The rigid-body bindings go through Jolt's body interface, which the physics
-// system already owns.
-// clang-format off
-#include <Jolt/Jolt.h>
-#include <Jolt/Physics/Body/BodyInterface.h>
-// clang-format on
-
 #include <GLFW/glfw3.h>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <new>
+#include <sol/sol.hpp>
 #include <system_error>
 
 namespace UHE
@@ -419,42 +411,6 @@ std::string DescribeEntity(Scene& scene, entt::entity handle)
         return entity.GetComponent<TagComponent>().Tag;
     }
     return "<entity>";
-}
-
-/// The body interface for an entity, or nullptr when it has no rigid body or the
-/// physics system is not initialized.
-JPH::BodyInterface* BodyInterfaceOf(Scene& scene, entt::entity handle, JPH::BodyID& bodyId)
-{
-    Entity entity{handle, &scene};
-    if (!entity.HasComponent<RigidBody3DComponent>())
-    {
-        return nullptr;
-    }
-
-    const auto& body = entity.GetComponent<RigidBody3DComponent>();
-    if (body.RuntimeBodyID == kInvalidBodyId)
-    {
-        return nullptr;
-    }
-
-    JPH::BodyInterface* interface = scene.GetPhysicsSystem3D().GetBodyInterface();
-    if (interface == nullptr)
-    {
-        return nullptr;
-    }
-
-    bodyId = JPH::BodyID(body.RuntimeBodyID);
-    return interface;
-}
-
-glm::vec3 ToGlm(const JPH::Vec3& value)
-{
-    return {value.GetX(), value.GetY(), value.GetZ()};
-}
-
-JPH::Vec3 ToJolt(const glm::vec3& value)
-{
-    return {value.x, value.y, value.z};
 }
 } // namespace
 
@@ -1262,17 +1218,11 @@ void BindApi(ScriptEngine::Impl& impl)
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
                              if (!ResolveEntity(impl, self, scene, handle))
-                             {
                                  return sol::nil;
-                             }
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                             {
+                             const auto state = Physics::GetBodyState(*scene, static_cast<u32>(handle));
+                             if (!state)
                                  return sol::nil;
-                             }
-                             return sol::make_object(self.lua_state(),
-                                                     ToVec3(ToGlm(bodies->GetLinearVelocity(bodyId))));
+                             return sol::make_object(self.lua_state(), ToVec3(state->LinearVelocity));
                          });
 
     methods.set_function("SetLinearVelocity",
@@ -1280,19 +1230,8 @@ void BindApi(ScriptEngine::Impl& impl)
                          {
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
-                             if (!ResolveEntity(impl, self, scene, handle))
-                             {
-                                 return;
-                             }
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                             {
-                                 return;
-                             }
-                             // A body that is asleep ignores a velocity change.
-                             bodies->ActivateBody(bodyId);
-                             bodies->SetLinearVelocity(bodyId, ToJolt(glm::vec3(x, y, z)));
+                             if (ResolveEntity(impl, self, scene, handle))
+                                 Physics::SetLinearVelocity(*scene, static_cast<u32>(handle), {x, y, z});
                          });
 
     methods.set_function("GetAngularVelocity",
@@ -1301,17 +1240,11 @@ void BindApi(ScriptEngine::Impl& impl)
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
                              if (!ResolveEntity(impl, self, scene, handle))
-                             {
                                  return sol::nil;
-                             }
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                             {
+                             const auto state = Physics::GetBodyState(*scene, static_cast<u32>(handle));
+                             if (!state)
                                  return sol::nil;
-                             }
-                             return sol::make_object(self.lua_state(),
-                                                     ToVec3(ToGlm(bodies->GetAngularVelocity(bodyId))));
+                             return sol::make_object(self.lua_state(), ToVec3(state->AngularVelocity));
                          });
 
     methods.set_function("SetAngularVelocity",
@@ -1319,18 +1252,8 @@ void BindApi(ScriptEngine::Impl& impl)
                          {
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
-                             if (!ResolveEntity(impl, self, scene, handle))
-                             {
-                                 return;
-                             }
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                             {
-                                 return;
-                             }
-                             bodies->ActivateBody(bodyId);
-                             bodies->SetAngularVelocity(bodyId, ToJolt(glm::vec3(x, y, z)));
+                             if (ResolveEntity(impl, self, scene, handle))
+                                 Physics::SetAngularVelocity(*scene, static_cast<u32>(handle), {x, y, z});
                          });
 
     methods.set_function("ApplyForce",
@@ -1338,18 +1261,8 @@ void BindApi(ScriptEngine::Impl& impl)
                          {
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
-                             if (!ResolveEntity(impl, self, scene, handle))
-                             {
-                                 return;
-                             }
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                             {
-                                 return;
-                             }
-                             bodies->ActivateBody(bodyId);
-                             bodies->AddForce(bodyId, ToJolt(glm::vec3(x, y, z)));
+                             if (ResolveEntity(impl, self, scene, handle))
+                                 Physics::AddForce(*scene, static_cast<u32>(handle), {x, y, z});
                          });
     // World-space torque in N·m for this tick, like ApplyForce: what a flight
     // controller or a reaction wheel needs to turn a body without teleporting
@@ -1359,14 +1272,8 @@ void BindApi(ScriptEngine::Impl& impl)
                          {
                              Scene* scene = nullptr;
                              entt::entity handle = entt::null;
-                             if (!ResolveEntity(impl, self, scene, handle))
-                                 return;
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             if (bodies == nullptr)
-                                 return;
-                             bodies->ActivateBody(bodyId);
-                             bodies->AddTorque(bodyId, ToJolt(glm::vec3(x, y, z)));
+                             if (ResolveEntity(impl, self, scene, handle))
+                                 Physics::AddTorque(*scene, static_cast<u32>(handle), {x, y, z});
                          });
 
     // ── joints and sensors (robot simulation, issue #69) ────────────────────
@@ -1417,7 +1324,7 @@ void BindApi(ScriptEngine::Impl& impl)
                              if (!ResolveEntity(impl, self, scene, handle))
                                  return sol::nil;
                              const auto* rb = scene->GetRegistry().try_get<RigidBody3DComponent>(handle);
-                             if (rb == nullptr || rb->RuntimeBodyID == 0xFFFFFFFF)
+                             if (rb == nullptr || rb->RuntimeBodyID == kInvalidBodyId)
                                  return sol::nil;
                              return sol::make_object(self.lua_state(), ToVec3(rb->RuntimeLinearAcceleration));
                          });
@@ -1430,19 +1337,11 @@ void BindApi(ScriptEngine::Impl& impl)
                              entt::entity handle = entt::null;
                              if (!ResolveEntity(impl, self, scene, handle))
                                  return {sol::nil, sol::nil};
-                             JPH::BodyID bodyId;
-                             JPH::BodyInterface* bodies = BodyInterfaceOf(*scene, handle, bodyId);
-                             const auto* rb = scene->GetRegistry().try_get<RigidBody3DComponent>(handle);
-                             if (bodies == nullptr || rb == nullptr)
+                             const auto imu = Physics::ReadImu(*scene, static_cast<u32>(handle));
+                             if (!imu)
                                  return {sol::nil, sol::nil};
-                             const JPH::Quat rotation = bodies->GetRotation(bodyId);
-                             const glm::quat toBody = glm::inverse(
-                                 glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()));
-                             const glm::vec3 specific =
-                                 toBody * (rb->RuntimeLinearAcceleration - scene->GetPhysicsSettings().Gravity);
-                             const glm::vec3 gyro = toBody * ToGlm(bodies->GetAngularVelocity(bodyId));
-                             return {sol::make_object(self.lua_state(), ToVec3(specific)),
-                                     sol::make_object(self.lua_state(), ToVec3(gyro))};
+                             return {sol::make_object(self.lua_state(), ToVec3(imu->SpecificForce)),
+                                     sol::make_object(self.lua_state(), ToVec3(imu->AngularVelocity))};
                          });
     // A range sensor: a ray from the entity along a direction in its own
     // frame (it turns with the robot), past its own body.

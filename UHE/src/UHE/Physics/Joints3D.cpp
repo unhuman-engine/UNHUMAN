@@ -345,4 +345,81 @@ std::optional<RayHit> CastRay(Scene& scene, const glm::vec3& origin, const glm::
     return result;
 }
 
+std::optional<BodyState> GetBodyState(Scene& scene, u32 entity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return std::nullopt;
+    JPH::RVec3 position;
+    JPH::Quat rotation;
+    bodies->GetPositionAndRotation(body, position, rotation);
+    BodyState state;
+    state.Position = {position.GetX(), position.GetY(), position.GetZ()};
+    state.Rotation = glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ());
+    state.LinearVelocity = ToGlm(bodies->GetLinearVelocity(body));
+    state.AngularVelocity = ToGlm(bodies->GetAngularVelocity(body));
+    return state;
+}
+
+bool AddForce(Scene& scene, u32 entity, const glm::vec3& force)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    // A sleeping body drops forces; Jolt clears them after every step either way.
+    bodies->ActivateBody(body);
+    bodies->AddForce(body, ToJolt(force));
+    return true;
+}
+
+bool AddTorque(Scene& scene, u32 entity, const glm::vec3& torque)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    bodies->ActivateBody(body);
+    bodies->AddTorque(body, ToJolt(torque));
+    return true;
+}
+
+bool SetLinearVelocity(Scene& scene, u32 entity, const glm::vec3& velocity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    // A body that is asleep ignores a velocity change.
+    bodies->ActivateBody(body);
+    bodies->SetLinearVelocity(body, ToJolt(velocity));
+    return true;
+}
+
+bool SetAngularVelocity(Scene& scene, u32 entity, const glm::vec3& velocity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    bodies->ActivateBody(body);
+    bodies->SetAngularVelocity(body, ToJolt(velocity));
+    return true;
+}
+
+std::optional<ImuReading> ReadImu(Scene& scene, u32 entity)
+{
+    const std::optional<BodyState> state = GetBodyState(scene, entity);
+    if (!state)
+        return std::nullopt;
+    // The acceleration is the one UpdateSensors measured over the last tick.
+    const auto& rb = scene.GetRegistry().get<RigidBody3DComponent>(static_cast<entt::entity>(entity));
+    const glm::quat toBody = glm::inverse(state->Rotation);
+    ImuReading reading;
+    reading.SpecificForce = toBody * (rb.RuntimeLinearAcceleration - scene.GetPhysicsSettings().Gravity);
+    reading.AngularVelocity = toBody * state->AngularVelocity;
+    return reading;
+}
+
 } // namespace UHE::Physics

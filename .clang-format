@@ -32,6 +32,8 @@ IncludeCategories:
 AccessModifierOffset: -4
 IndentCaseLabels: true
 NamespaceIndentation: None
+# A C header's extern "C" block wraps the whole file, like a namespace.
+IndentExternBlock: NoIndent
 
 # Macros
 MacroBlockBegin: '^\s*#\s*ifdef'

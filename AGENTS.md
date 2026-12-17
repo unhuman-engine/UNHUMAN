@@ -201,6 +201,16 @@ here. Follow them; if a rule is wrong, change it here first.
   private to it because its include folder ships its own `imgui.h`. It
   converts at the boundary, MuJoCo's Z-up `(x, y, z)` to the engine's
   `(x, z, -y)`; never hand MuJoCo-space values to engine code.
+- **The training API is plain C, and `python/` is its only binding.**
+  `UHE/src/UHE/Sim/SimApi.h` is what a trainer links or loads: no C++ type
+  and no exception crosses it (`Guard` turns them into `uhe_last_error`),
+  entities are UUIDs so they survive a reset, and Lua and the C API share
+  one implementation of every body call (`Physics::AddForce`, `ReadImu`,
+  ...). A changed signature bumps `UHE_SIM_API_VERSION` and is changed in
+  `python/uhe/_native.py` in the same commit, since ctypes cannot see a
+  mismatch. Python cannot load a sanitizer build of libUHE, nor one with
+  initial-exec TLS: Tracy is compiled in only with `UHE_PROFILE` for that
+  reason.
 
 ## Scripting is a consumer of the engine
 

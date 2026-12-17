@@ -26,10 +26,10 @@ implemented below names the file it lives in; everything else is planned.
 |---|---|---|
 | No headless mode | nothing could step a scene without a window and a GPU | **Done (P0):** `UHE_SERVER` over `SimSession`; GPU sensors will still need a device created without a swapchain |
 | Variable timestep | results differ per machine | **Done:** fixed ticks (`SimulationClock`, issue #49); `Scene::AdvanceTicks` steps exactly N of them |
-| No step/reset/observe API | nothing can drive an episode | a small `SimSession` API over `Scene`: `Reset()`, `Step(actions)`, `Observe()` |
+| No step/reset/observe API | nothing can drive an episode | **Done (P1):** the C API in `UHE/src/UHE/Sim/SimApi.h` over `SimSession` |
 | No sensor API | no observations to learn from | wrap Jolt's `NarrowPhaseQuery::CastRay` (LiDAR/depth/contact) and read back the camera attachment (RGB/depth) |
 | No transport | client and server cannot talk | one flat binary message format over a local socket first, TCP later; no third-party dependency |
-| No training-side API | the trainer lives in Python | a thin client library in `python/` speaking that protocol (no pybind needed for a socket protocol) |
+| No training-side API | the trainer lives in Python | **Done (P1):** the `uhe` package in `python/` loads libUHE with ctypes; Gymnasium environments in `uhe.envs` |
 | No parallel envs | one env per process is wasteful | N `Scene` instances per server, stepped in the job system, one observation buffer each |
 
 ## The split: what runs where
@@ -79,21 +79,31 @@ CI or by hand.
   -seconds 40` and requires the drone's autopilot to finish a lap with no
   error; `tests/scripting` plays a project through `SimSession` with no device.
 
-### P1 — step / reset / observe
+### P1 — step / reset / observe — DONE
 
-- `SimSession` (`UHE/src/UHE/Sim/`): owns one `Scene`, applies actions to rigid
-  bodies, advances the fixed step, and fills an observation struct.
-- A local transport (unix socket, length-prefixed flat messages) + a
-  `python/uhe_client.py` that does `reset()`, `step(action)`, `observe()`.
-- Acceptance: a Python script drives a car forward for 100 steps against the
-  headless server and asserts the pose moved in the expected direction.
+- The trainer runs the simulation in its own process: `SimApi.h` is a plain C
+  API exported by libUHE (open a project, step, reset with a seed, read a body's
+  state and IMU, cast a ray, apply forces and torques, drive joint motors,
+  switch a script off), and `python/uhe` loads it with ctypes. No socket and no
+  serialization sit between a policy and the physics; a server is P3's job.
+- Entities are named by their UUID, so the ids a trainer keeps stay valid
+  across `uhe_reset`. A force acts for one tick: a controller applies it
+  before every step.
+- `uhe/DroneHover-v0` flies the Drone Lab quadrotor from four motor
+  commands, with the motor model of its autopilot script.
+- Acceptance: `python/tests` (pytest) checks the body state, IMU and rays
+  against a resting drone, a force against the velocity it produces, joint
+  motors and encoders, that a reset replays the same run, that two sessions
+  in one process do not disturb each other, and Gymnasium's own `check_env`.
 
 ### P2 — sensors
 
-- Raycast wrapper over Jolt (LiDAR scan, single ray, contact probes).
+- Raycast wrapper over Jolt: single rays are in (Lua and the C API), and so
+  are contact events (Lua); a LiDAR scan is not.
 - Camera observation: render the offscreen attachment and read it back as an
   array (RGB + depth), no window involved.
-- IMU/odometry derived from rigid-body velocity/angular velocity.
+- IMU/odometry derived from rigid-body velocity/angular velocity: done
+  (`Physics::ReadImu`, joint encoders).
 - Acceptance: a test drives a known scene, asserts a ray hits the wall it is aimed
   at, and that a camera observation has the expected size and a non-uniform image.
 

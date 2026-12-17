@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <optional>
 #include "UHE/Core/Core.h"
 
@@ -49,5 +50,38 @@ struct RayHit
  */
 UHE_API std::optional<RayHit> CastRay(Scene& scene, const glm::vec3& origin, const glm::vec3& direction,
                                       float maxDistance, u32 ignoreEntity = ~0u);
+
+// ─── Rigid bodies from outside the scene step ───────────────────────────
+// What a controller reads and drives: a Lua script, a trainer through the
+// C API (Sim/SimApi.h). Each takes an entt::entity as an integer and answers
+// nothing (or false) for an entity with no running 3D body.
+
+/// @brief A body's pose and velocities, world space, as the last tick left them.
+struct BodyState
+{
+    glm::vec3 Position{0.0f};
+    glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 LinearVelocity{0.0f};  ///< m/s
+    glm::vec3 AngularVelocity{0.0f}; ///< rad/s
+};
+UHE_API std::optional<BodyState> GetBodyState(Scene& scene, u32 entity);
+
+/// @brief Adds a world-space force (N) for the next tick, waking the body.
+UHE_API bool AddForce(Scene& scene, u32 entity, const glm::vec3& force);
+/// @brief Adds a world-space torque (N·m) for the next tick, waking the body.
+UHE_API bool AddTorque(Scene& scene, u32 entity, const glm::vec3& torque);
+/// @brief Sets the world-space velocity outright (m/s), waking the body.
+UHE_API bool SetLinearVelocity(Scene& scene, u32 entity, const glm::vec3& velocity);
+/// @brief Sets the world-space spin outright (rad/s), waking the body.
+UHE_API bool SetAngularVelocity(Scene& scene, u32 entity, const glm::vec3& velocity);
+
+/// @brief What an IMU fixed to the body reads, in the body's frame.
+struct ImuReading
+{
+    /// Accelerometer: acceleration minus gravity, so +9.81 up at rest (m/s^2).
+    glm::vec3 SpecificForce{0.0f};
+    glm::vec3 AngularVelocity{0.0f}; ///< gyro, rad/s
+};
+UHE_API std::optional<ImuReading> ReadImu(Scene& scene, u32 entity);
 
 } // namespace UHE::Physics
