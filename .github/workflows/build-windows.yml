@@ -68,6 +68,12 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      # The same CPU-only harnesses the Linux jobs run. They were built here
+      # all along but never run, so MSVC-only breakage (a macro, a path, a
+      # socket call) passed CI as long as it compiled.
+      - name: Unit tests
+        run: ctest --test-dir build -L unit --output-on-failure
+
       # The editor bundle and PondDemo exported as a game, as zips (see
       # script/package.py). No GPU here to run the game; the Linux job does.
       - name: Package
