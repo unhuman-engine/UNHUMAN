@@ -83,7 +83,11 @@ target_compile_definitions(UHE PUBLIC
     $<$<CONFIG:Debug>:UHE_DEBUG>
 )
 
-target_compile_definitions(UHE PRIVATE UHE_BUILD_DLL ENTT_API_EXPORT TRACY_ENABLE)
+# Tracy's client is compiled in only with UHE_PROFILE, which is what emits its
+# zones. Compiled in without it, it still started its threads in every process,
+# and its allocator's initial-exec TLS kept libUHE from being loaded with
+# dlopen ("cannot allocate memory in static TLS block"), as the Python package does.
+target_compile_definitions(UHE PRIVATE UHE_BUILD_DLL ENTT_API_EXPORT)
 
 if(UHE_PROFILE)
     target_compile_definitions(UHE PUBLIC UHE_PROFILE=1 TRACY_ENABLE=1)
