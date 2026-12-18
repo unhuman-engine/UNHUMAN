@@ -143,9 +143,14 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
     auto& srcRegistry = other->m_registry;
     auto& dstRegistry = newScene->m_registry;
 
+    // In the order the source created them: entt iterates newest first, and a
+    // copy that reversed the order would create its rigid bodies in reverse
+    // too, which Jolt simulates slightly differently. Play (a copy) has to run
+    // what the runtime (the scene as loaded) runs.
     auto view = srcRegistry.view<TagComponent>();
-    for (auto srcEntity : view)
+    for (auto it = view.rbegin(); it != view.rend(); ++it)
     {
+        const entt::entity srcEntity = *it;
         const auto& tag = srcRegistry.get<TagComponent>(srcEntity).Tag;
         Entity newEntity = newScene->CreateEntity(tag);
 

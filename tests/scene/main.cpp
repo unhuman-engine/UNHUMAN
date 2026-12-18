@@ -1928,7 +1928,9 @@ static void TestUrdfImport()
     }
 
     // Drive: equal wheel speeds move it forward (URDF +X, the engine's +X), opposite ones turn it about +Y.
-    const auto drive = [&](float leftSpeed, float rightSpeed, float seconds, Entity* baseOut) -> Ref<Scene>
+    // asPlayed runs a Scene::Copy of the imported scene, as the editor's Play does.
+    const auto drive = [&](float leftSpeed, float rightSpeed, float seconds, Entity* baseOut,
+                           bool asPlayed = false) -> Ref<Scene>
     {
         auto scene = CreateRef<Scene>();
         scene->GetPhysicsSettings().TickRate = kRate;
@@ -1941,6 +1943,12 @@ static void TestUrdfImport()
             auto& joint = ChildNamed(scene, root, name).GetComponent<Joint3DComponent>();
             joint.Motor = Joint3DComponent::MotorMode::Velocity;
             joint.MotorTarget = speed;
+        }
+        if (asPlayed)
+        {
+            const u64 baseID = base.GetUUID();
+            scene = Scene::Copy(scene);
+            base = scene->GetEntityWithUUID(baseID);
         }
         scene->OnRuntimeStart();
         for (int i = 0; i < static_cast<int>(kRate * seconds); ++i)
@@ -1956,6 +1964,19 @@ static void TestUrdfImport()
         CHECK(at.x > 0.6f && std::abs(at.z) < 0.05f && std::abs(at.y - 0.15f) < 0.02f && std::abs(YawOf(base)) < 0.05f,
               "both wheels forward at 5 rad/s drive it about 1 m along +X, straight and level");
         scene->OnRuntimeStop();
+    }
+    {
+        Entity direct;
+        Entity played;
+        Ref<Scene> directScene = drive(5.0f, 3.0f, 1.0f, &direct);
+        Ref<Scene> playedScene = drive(5.0f, 3.0f, 1.0f, &played, true);
+        // Bit for bit: a copy that created its bodies in another order drifted by a millimetre in a second.
+        CHECK(played && WorldPositionOf(directScene, direct) == WorldPositionOf(playedScene, played) &&
+                  direct.GetComponent<TransformComponent>().Rotation ==
+                      played.GetComponent<TransformComponent>().Rotation,
+              "the copy the editor's Play runs drives exactly like the imported scene itself");
+        directScene->OnRuntimeStop();
+        playedScene->OnRuntimeStop();
     }
     {
         Entity base;
