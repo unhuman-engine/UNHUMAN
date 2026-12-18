@@ -62,6 +62,8 @@ def _declare(lib):
         "uhe_apply_torque": (c.c_int, [session, u64, c.c_float, c.c_float, c.c_float]),
         "uhe_imu": (c.c_int, [session, u64, floats]),
         "uhe_raycast": (c.c_int, [session, u64, c.c_float, c.c_float, c.c_float, c.c_float, floats, c.POINTER(u64)]),
+        "uhe_lidar": (c.c_int, [session, u64, c.c_uint32, c.c_float, c.c_uint32, c.c_float, c.c_float, c.c_float,
+                                floats]),
         "uhe_set_joint_motor": (c.c_int, [session, u64, c.c_int, c.c_float, c.c_float]),
         "uhe_joint_state": (c.c_int, [session, u64, floats]),
         "uhe_set_script_enabled": (c.c_int, [session, u64, c.c_int]),

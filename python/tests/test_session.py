@@ -26,6 +26,11 @@ def test_a_resting_drone_reads_its_pad(drone_project):
         assert hit == sim.find("Launch Pad")
         assert distance == pytest.approx(0.06, abs=0.02)
         assert sim.raycast(drone, (0, 1, 0), 5.0) is None
+        scan = sim.lidar(drone, beams=8, channels=2, min_elevation=-np.pi / 2, max_range=50.0)
+        assert scan.shape == (2, 8)
+        assert np.allclose(scan[0], distance, atol=1e-3), "the lowest channel looks straight down at the pad"
+        with pytest.raises(UheError, match="at least one beam"):
+            sim.lidar(drone, beams=0)
 
 
 def test_a_force_acts_for_one_tick(drone_project):

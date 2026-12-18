@@ -116,6 +116,20 @@ class Session:
                                              distance, ctypes.byref(hit)))
         return (distance[0], hit.value) if found else None
 
+    def lidar(self, entity, beams=360, fov=2 * np.pi, channels=1, min_elevation=0.0, max_elevation=0.0,
+              max_range=30.0):
+        """A scan from the entity, past its own body, as (channels, beams) ranges in metres.
+
+        The entity's frame: forward -Z, up +Y. Beams sweep fov radians
+        counter-clockwise seen from above, centred on forward (a full turn
+        starts behind); channels go from min_elevation up to max_elevation.
+        A beam that hits nothing reads max_range.
+        """
+        ranges = np.empty((channels, beams), dtype=np.float32)
+        _check(self._lib.uhe_lidar(self._handle, entity, beams, fov, channels, min_elevation, max_elevation,
+                                   max_range, ranges.ctypes.data_as(ctypes.POINTER(ctypes.c_float))))
+        return ranges
+
     def set_joint_motor(self, entity, mode, target=0.0, max_force=100.0):
         """mode: 'off', 'velocity' (rad/s or m/s) or 'position' (rad or m)."""
         _check(self._lib.uhe_set_joint_motor(self._handle, entity, _JOINT_MODES[mode], target, max_force))

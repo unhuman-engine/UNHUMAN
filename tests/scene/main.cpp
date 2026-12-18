@@ -1066,6 +1066,75 @@ static JPH::BodyID BodyOf(Entity e)
     return JPH::BodyID(e.GetComponent<RigidBody3DComponent>().RuntimeBodyID);
 }
 
+static Entity MakeWall(Ref<Scene>& scene, const glm::vec3& center, const glm::vec3& halfExtent)
+{
+    Entity wall = scene->CreateEntity("Wall");
+    wall.GetComponent<TransformComponent>().Translation = center;
+    wall.AddComponent<RigidBody3DComponent>(); // static
+    wall.AddComponent<BoxCollider3DComponent>().HalfExtent = halfExtent;
+    return wall;
+}
+
+/// A scan in a corner: a wall 5 m ahead, another 3 m to the left, open space
+/// behind and to the right, the floor 1 m below.
+static void TestLidar()
+{
+    std::cout << "TestLidar\n";
+    auto scene = CreateRef<Scene>();
+    MakeFloor(scene);
+    MakeWall(scene, {0.0f, 1.0f, -5.5f}, {2.0f, 1.0f, 0.5f});
+    MakeWall(scene, {-3.5f, 1.0f, 0.0f}, {0.5f, 1.0f, 2.0f});
+    Entity sensor = scene->CreateEntity("Sensor");
+    sensor.GetComponent<TransformComponent>().Translation = {0.0f, 1.0f, 0.0f};
+    // A body of its own, which every beam starts inside.
+    sensor.AddComponent<RigidBody3DComponent>();
+    sensor.AddComponent<SphereCollider3DComponent>().Radius = 0.2f;
+    scene->OnRuntimeStart();
+    scene->StepSimulation();
+    const auto id = static_cast<u32>(static_cast<entt::entity>(sensor));
+
+    const auto matches = [](const std::vector<float>& got, const std::vector<float>& want)
+    {
+        return got.size() == want.size() && std::equal(got.begin(), got.end(), want.begin(),
+                                                       [](float a, float b) { return std::abs(a - b) < 1e-3f; });
+    };
+    const auto scan = [&](const Physics::LidarPattern& pattern, u32& hits)
+    {
+        std::vector<float> ranges(static_cast<size_t>(pattern.Beams) * pattern.Channels, -1.0f);
+        hits = Physics::ScanLidar(*scene, id, pattern, ranges).value_or(~0u);
+        return ranges;
+    };
+
+    u32 hits = 0;
+    Physics::LidarPattern ring;
+    ring.Beams = 4;
+    ring.MaxRange = 10.0f;
+    // A full turn starts behind: back, right, forward, left.
+    CHECK(matches(scan(ring, hits), {10.0f, 10.0f, 5.0f, 3.0f}) && hits == 2,
+          "a full turn reads the walls ahead and to the left, max range elsewhere, and not its own body");
+
+    Physics::LidarPattern half = ring;
+    half.Beams = 3;
+    half.HorizontalFov = glm::pi<float>();
+    CHECK(matches(scan(half, hits), {10.0f, 5.0f, 3.0f}), "a half turn sweeps right to left with beams on both edges");
+
+    Physics::LidarPattern layers = ring;
+    layers.Channels = 3;
+    layers.MinElevation = -glm::quarter_pi<float>();
+    layers.MaxElevation = glm::quarter_pi<float>();
+    const float down = std::sqrt(2.0f);
+    CHECK(matches(scan(layers, hits), {down, down, down, down, 10.0f, 10.0f, 5.0f, 3.0f, 10.0f, 10.0f, 10.0f, 10.0f}) &&
+              hits == 6,
+          "channels go from the lowest, which meets the floor, to the highest, which clears the walls");
+
+    sensor.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
+    CHECK(matches(scan(ring, hits), {10.0f, 5.0f, 3.0f, 10.0f}), "the beams turn with the sensor");
+
+    scene->OnRuntimeStop();
+    std::vector<float> ranges(4);
+    CHECK(!Physics::ScanLidar(*scene, id, ring, ranges).has_value(), "a stopped scene has nothing to scan");
+}
+
 /// Cylinder and mesh colliders, checked by how the bodies move.
 static void TestColliderShapes()
 {
@@ -1499,6 +1568,7 @@ int main()
     TestRobotJoints();
     TestColliderShapes();
     TestMassProperties();
+    TestLidar();
     TestHierarchy();
     TestRecursiveDestroy();
     TestScriptLifetime();

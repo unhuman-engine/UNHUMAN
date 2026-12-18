@@ -435,8 +435,10 @@ function OnUpdate(self, dt)
     if self.ticks == 240 then
         local accel, gyro = self:GetIMU()
         local range, hit = self:Raycast(0, -1, 0, 20)
-        Find("Report"):SetText(string.format("%.2f %.2f %.2f %.2f %s", self:GetJointVelocity(), gyro.y, accel.y,
-                                             range or -1, hit and hit:GetName() or "none"))
+        local scan = self:Scan({beams = 8, channels = 2, minElevation = -math.pi / 2, maxRange = 10})
+        Find("Report"):SetText(string.format("%.2f %.2f %.2f %.2f %s %d %.2f %.2f %s", self:GetJointVelocity(),
+                                             gyro.y, accel.y, range or -1, hit and hit:GetName() or "none", #scan,
+                                             scan[1], scan[16], tostring(self:Scan({beams = 0}))))
     end
 end
 )");
@@ -473,15 +475,20 @@ end
         Step(*loaded, 1.0f / 240.0f, 241);
         const std::string text = report.GetComponent<UITextComponent>().Text;
         std::cout << "  controller reported: " << text << "\n";
-        float speed = 0, gyroY = 0, accelY = 0, range = 0;
-        std::string hit;
+        float speed = 0, gyroY = 0, accelY = 0, range = 0, scanDown = 0, scanLevel = 0;
+        int scanCount = 0;
+        std::string hit, emptyScan;
         std::istringstream fields(text);
-        const bool parsed = static_cast<bool>(fields >> speed >> gyroY >> accelY >> range >> hit);
+        const bool parsed = static_cast<bool>(fields >> speed >> gyroY >> accelY >> range >> hit >> scanCount >>
+                                              scanDown >> scanLevel >> emptyScan);
         check(parsed && std::abs(speed - 2.0f) < 0.05f && std::abs(gyroY - 2.0f) < 0.05f,
               "SetJointMotor spun the wheel to 2 rad/s; the encoder and the gyro both read it");
         check(parsed && std::abs(accelY - 9.81f) < 0.05f, "the IMU on a body held still reads +9.81 m/s^2 up");
         check(parsed && std::abs(range - 3.0f) < 0.01f && hit == "Floor",
               "Raycast down from the wheel ranges the floor at 3 m and names it");
+        check(parsed && scanCount == 16 && std::abs(scanDown - 3.0f) < 0.01f && std::abs(scanLevel - 10.0f) < 1e-4f,
+              "Scan returns beams * channels ranges, the lowest channel first: the floor below, nothing level");
+        check(parsed && emptyScan == "nil", "a scan with no beams is nil, not an error");
         ScriptEngine::Get().OnSceneStop(*loaded);
         loaded->OnRuntimeStop();
         check(engine.ErroredInstanceCount() == 0, "nothing errored");

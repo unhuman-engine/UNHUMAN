@@ -34,7 +34,8 @@ with Session("projects/SimulationDrone", seed=1) as sim:
     sim.reset(seed=2)                         # the next episode, from the same start
 ```
 
-A session also casts rays from an entity (`raycast`), drives and reads joint
+A session also casts rays from an entity (`raycast`), scans like a lidar
+(`lidar`, a `(channels, beams)` array of ranges), drives and reads joint
 motors (`set_joint_motor`, `joint_state`), and hashes the whole scene state
 (`state_hash`): the same scene, seed and inputs always give the same hash.
 

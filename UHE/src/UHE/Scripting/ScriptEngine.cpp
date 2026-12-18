@@ -1369,6 +1369,37 @@ void BindApi(ScriptEngine::Impl& impl)
                                      : sol::object(sol::nil);
                              return {sol::make_object(self.lua_state(), hit->Distance), other};
                          });
+    // A scanning range finder: Scan{beams, fov, channels, minElevation,
+    // maxElevation, maxRange}, any field left out at its default, returns the
+    // ranges as one array, a channel at a time from the lowest.
+    methods.set_function("Scan",
+                         [&impl](sol::table self, sol::optional<sol::table> options) -> sol::object
+                         {
+                             Scene* scene = nullptr;
+                             entt::entity handle = entt::null;
+                             if (!ResolveEntity(impl, self, scene, handle))
+                                 return sol::nil;
+                             Physics::LidarPattern pattern;
+                             if (options)
+                             {
+                                 pattern.Beams = options->get_or("beams", pattern.Beams);
+                                 pattern.HorizontalFov = options->get_or("fov", pattern.HorizontalFov);
+                                 pattern.Channels = options->get_or("channels", pattern.Channels);
+                                 pattern.MinElevation = options->get_or("minElevation", pattern.MinElevation);
+                                 pattern.MaxElevation = options->get_or("maxElevation", pattern.MaxElevation);
+                                 pattern.MaxRange = options->get_or("maxRange", pattern.MaxRange);
+                             }
+                             // A scan is allocated per call: bound it so a typo cannot ask for millions of rays.
+                             constexpr u32 kMaxRays = 1u << 16;
+                             const u64 rays = static_cast<u64>(pattern.Beams) * pattern.Channels;
+                             if (rays == 0 || rays > kMaxRays || !(pattern.MaxRange > 0.0f) ||
+                                 !std::isfinite(pattern.MaxRange))
+                                 return sol::nil;
+                             std::vector<float> ranges(rays);
+                             if (!Physics::ScanLidar(*scene, static_cast<u32>(handle), pattern, ranges))
+                                 return sol::nil;
+                             return sol::make_object(self.lua_state(), sol::as_table(std::move(ranges)));
+                         });
 
     // ── animation graph parameters ─────────────────────────────────────────
     methods.set_function("HasAnimator",

@@ -98,8 +98,9 @@ CI or by hand.
 
 ### P2 — sensors
 
-- Raycast wrapper over Jolt: single rays are in (Lua and the C API), and so
-  are contact events (Lua); a LiDAR scan is not.
+- Raycast wrapper over Jolt: done. Single rays and lidar scans
+  (`Physics::ScanLidar`: beams by channels, in the sensor's frame) from Lua
+  and the C API, and contact events in Lua.
 - Camera observation: render the offscreen attachment and read it back as an
   array (RGB + depth), no window involved.
 - IMU/odometry derived from rigid-body velocity/angular velocity: done

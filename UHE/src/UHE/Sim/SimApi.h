@@ -92,6 +92,18 @@ UHE_SIM_API int uhe_imu(UheSession* session, uint64_t entity, float out[6]);
 UHE_SIM_API int uhe_raycast(UheSession* session, uint64_t entity, float dx, float dy, float dz, float max_distance,
                             float* distance, uint64_t* hit_entity);
 
+/*
+ * A scanning range finder on the entity, past its own body, in its frame
+ * (forward -Z, up +Y; angles in radians). `beams` azimuths from -fov/2 to
+ * +fov/2, counter-clockwise seen from above; a fov of 2*pi or more is a full
+ * turn starting behind, with no beam repeated. `channels` elevations from
+ * min_elevation to max_elevation. ranges[beams * channels] is filled a
+ * channel at a time from the lowest; a beam that hits nothing reads
+ * max_range. Returns how many beams hit, -1 on failure.
+ */
+UHE_SIM_API int uhe_lidar(UheSession* session, uint64_t entity, uint32_t beams, float fov, uint32_t channels,
+                          float min_elevation, float max_elevation, float max_range, float* ranges);
+
 /* Joint motors: mode 0 off, 1 velocity (rad/s or m/s), 2 position (rad or m). */
 UHE_SIM_API int uhe_set_joint_motor(UheSession* session, uint64_t entity, int mode, float target, float max_force);
 /* The joint's encoder after the last tick: position, velocity. */

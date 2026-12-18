@@ -345,6 +345,62 @@ std::optional<RayHit> CastRay(Scene& scene, const glm::vec3& origin, const glm::
     return result;
 }
 
+std::optional<u32> ScanLidar(Scene& scene, u32 sensor, const LidarPattern& pattern, std::span<float> ranges)
+{
+    UHE_CORE_ASSERT(ranges.size() == static_cast<size_t>(pattern.Beams) * pattern.Channels,
+                    "ScanLidar needs Beams * Channels ranges");
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    const auto handle = static_cast<entt::entity>(sensor);
+    if (world == nullptr || !scene.GetRegistry().valid(handle))
+        return std::nullopt;
+
+    // Walked now rather than read from the render cache: the pose this tick.
+    // Normalized columns keep a scaled sensor's beams at their angles.
+    const glm::mat4 pose = scene.GetWorldSpaceTransformMatrix(Entity{handle, &scene});
+    const glm::mat3 basis(glm::normalize(glm::vec3(pose[0])), glm::normalize(glm::vec3(pose[1])),
+                          glm::normalize(glm::vec3(pose[2])));
+    const JPH::RVec3 origin(pose[3].x, pose[3].y, pose[3].z);
+    const JPH::IgnoreSingleBodyFilter filter(BodyOf(scene.GetRegistry(), handle));
+    const JPH::NarrowPhaseQuery& query = world->GetNarrowPhaseQuery();
+
+    const bool fullTurn = pattern.HorizontalFov >= glm::two_pi<float>() - 1e-4f;
+    const float azimuthStep =
+        fullTurn ? glm::two_pi<float>() / static_cast<float>(pattern.Beams)
+                 : (pattern.Beams > 1 ? pattern.HorizontalFov / static_cast<float>(pattern.Beams - 1) : 0.0f);
+    const float firstAzimuth = fullTurn ? -glm::pi<float>() : (pattern.Beams > 1 ? -pattern.HorizontalFov / 2 : 0.0f);
+    const float elevationStep =
+        pattern.Channels > 1 ? (pattern.MaxElevation - pattern.MinElevation) / static_cast<float>(pattern.Channels - 1)
+                             : 0.0f;
+    const float firstElevation =
+        pattern.Channels > 1 ? pattern.MinElevation : (pattern.MinElevation + pattern.MaxElevation) / 2;
+
+    u32 hits = 0;
+    for (u32 channel = 0; channel < pattern.Channels; ++channel)
+    {
+        const float elevation = firstElevation + elevationStep * static_cast<float>(channel);
+        const float flat = std::cos(elevation);
+        const float rise = std::sin(elevation);
+        for (u32 beam = 0; beam < pattern.Beams; ++beam)
+        {
+            const float azimuth = firstAzimuth + azimuthStep * static_cast<float>(beam);
+            const glm::vec3 local(-std::sin(azimuth) * flat, rise, -std::cos(azimuth) * flat);
+            const JPH::RRayCast ray(origin, ToJolt(basis * local * pattern.MaxRange));
+            JPH::RayCastResult hit;
+            float& range = ranges[(static_cast<size_t>(channel) * pattern.Beams) + beam];
+            if (query.CastRay(ray, hit, {}, {}, filter))
+            {
+                range = hit.mFraction * pattern.MaxRange;
+                ++hits;
+            }
+            else
+            {
+                range = pattern.MaxRange;
+            }
+        }
+    }
+    return hits;
+}
+
 std::optional<BodyState> GetBodyState(Scene& scene, u32 entity)
 {
     const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));

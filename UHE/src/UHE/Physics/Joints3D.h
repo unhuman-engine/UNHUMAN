@@ -1,8 +1,10 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <optional>
+#include <span>
 #include "UHE/Core/Core.h"
 
 namespace UHE
@@ -50,6 +52,32 @@ struct RayHit
  */
 UHE_API std::optional<RayHit> CastRay(Scene& scene, const glm::vec3& origin, const glm::vec3& direction,
                                       float maxDistance, u32 ignoreEntity = ~0u);
+
+/**
+ * @brief The beams of a scanning range finder, in the sensor's frame: forward
+ * is -Z, up is +Y, azimuth grows to the left (counter-clockwise seen from above).
+ */
+struct LidarPattern
+{
+    /// Azimuths per channel, from -HorizontalFov/2 to +HorizontalFov/2. A full
+    /// turn spaces them evenly with no beam repeated, starting behind the sensor.
+    u32 Beams = 360;
+    float HorizontalFov = glm::two_pi<float>(); ///< radians
+    /// Elevations, evenly from MinElevation to MaxElevation (radians, positive
+    /// up); a single channel looks along their middle.
+    u32 Channels = 1;
+    float MinElevation = 0.0f;
+    float MaxElevation = 0.0f;
+    float MaxRange = 30.0f; ///< metres; a beam that hits nothing reads this
+};
+
+/**
+ * @brief Scans from \p sensor's pose this tick, past its own body.
+ * @param ranges Beams * Channels distances, a channel at a time from the
+ * lowest, each channel's beams in azimuth order
+ * @return how many beams hit, or nothing when there is no running 3D world
+ */
+UHE_API std::optional<u32> ScanLidar(Scene& scene, u32 sensor, const LidarPattern& pattern, std::span<float> ranges);
 
 // ─── Rigid bodies from outside the scene step ───────────────────────────
 // What a controller reads and drives: a Lua script, a trainer through the

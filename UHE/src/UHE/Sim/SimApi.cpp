@@ -305,6 +305,28 @@ int uhe_raycast(UheSession* session, uint64_t entity, float dx, float dy, float 
         });
 }
 
+int uhe_lidar(UheSession* session, uint64_t entity, uint32_t beams, float fov, uint32_t channels, float min_elevation,
+              float max_elevation, float max_range, float* ranges)
+{
+    return Guard(
+        [&]
+        {
+            auto resolved = Resolve(session, entity);
+            if (!resolved)
+                return -1;
+            if (ranges == nullptr || beams == 0 || channels == 0)
+                return Fail("uhe_lidar needs at least one beam and one channel, and somewhere to write them");
+            if (!(max_range > 0.0f) || !std::isfinite(max_range))
+                return Fail("uhe_lidar needs a positive, finite max_range");
+            const Physics::LidarPattern pattern{beams, fov, channels, min_elevation, max_elevation, max_range};
+            const auto hits = Physics::ScanLidar(session->Sim->GetScene(), Handle(*resolved), pattern,
+                                                 {ranges, static_cast<size_t>(beams) * channels});
+            if (!hits)
+                return Fail("the scene has no running 3D physics world");
+            return static_cast<int>(*hits);
+        });
+}
+
 int uhe_set_joint_motor(UheSession* session, uint64_t entity, int mode, float target, float max_force)
 {
     return Guard(
