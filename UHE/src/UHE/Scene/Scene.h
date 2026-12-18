@@ -140,6 +140,8 @@ public:
     void SetLocalTransformFromWorld(Entity entity, const glm::mat4& worldTransform);
     /// The world position and rotation the parent chain gives \p entity, scale left out.
     std::pair<glm::vec3, glm::quat> GetWorldPose(Entity entity);
+    /// The scale \p entity is drawn at: its own times its parents'.
+    glm::vec3 GetWorldScale(Entity entity);
     /// Writes the local translation and rotation that put \p entity at a world
     /// pose under its parents, keeping its scale, and its Euler angles when
     /// they already give that rotation. A rigid body's pose reaches its entity

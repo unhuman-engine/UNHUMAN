@@ -1246,11 +1246,17 @@ static void TestParentedBodies()
     Entity cart = scene->CreateEntity("Cart");
     cart.GetComponent<TransformComponent>().Translation = {-4.0f, 0.5f, 3.0f};
     Entity crate = scene->CreateChildEntity(cart, "Crate");
+    // A box under a parent drawn twice as large: its collider is too.
+    Entity big = scene->CreateEntity("Big");
+    big.GetComponent<TransformComponent>().Translation = {-5.0f, 0.0f, -5.0f};
+    big.GetComponent<TransformComponent>().Scale = glm::vec3(2.0f);
+    Entity bigBox = scene->CreateChildEntity(big, "Big Box");
     EditorCamera camera;
     scene->OnUpdateEditor(Timestep(0.016f), camera); // attaches the deferred children
     box.GetComponent<TransformComponent>().Translation = {1.0f, 2.0f, 0.0f};
     crate.GetComponent<TransformComponent>().Translation = {0.0f, 1.0f, 0.0f};
-    for (Entity e : {box, cart, crate})
+    bigBox.GetComponent<TransformComponent>().Translation = {0.0f, 1.0f, 0.0f};
+    for (Entity e : {box, cart, crate, bigBox})
     {
         MakeDynamic(e);
         e.AddComponent<BoxCollider3DComponent>().HalfExtent = glm::vec3(0.5f);
@@ -1266,11 +1272,14 @@ static void TestParentedBodies()
     for (int i = 0; i < kSecond; ++i)
         scene->StepSimulation();
 
-    // Resting contact leaves a few millimetres of penetration.
-    const auto landed = [](const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 0.01f; };
+    // A resting contact may sink up to Jolt's penetration slop, 2 cm.
+    const auto landed = [](const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 0.02f; };
     CHECK(landed(worldOf(scene, box), {5.0f, 0.5f, -1.0f}) &&
               landed(box.GetComponent<TransformComponent>().Translation, {1.0f, 0.5f, 0.0f}),
           "it lands below where it started, and its local pose says so in its parent's frame");
+    CHECK(landed(worldOf(scene, bigBox), {-5.0f, 1.0f, -5.0f}) &&
+              landed(bigBox.GetComponent<TransformComponent>().Translation, {0.0f, 0.5f, 0.0f}),
+          "a box under a parent scaled 2x rests on a collider of the size it is drawn at");
     const glm::vec3 crateBody = Physics::GetBodyState(*scene, id(crate))->Position;
     std::cout << "  crate body at x " << crateBody.x << ", seen at x " << worldOf(scene, crate).x << "\n";
     // The cart shares its momentum with the crate it carries: both end near x = -3.

@@ -983,6 +983,17 @@ glm::mat4 Scene::GetWorldSpaceTransformMatrix(Entity entity)
     return world;
 }
 
+glm::vec3 Scene::GetWorldScale(Entity entity)
+{
+    if (!GetParentEntity(entity))
+        return entity.GetComponent<TransformComponent>().Scale;
+    glm::vec3 scale, translation, skew;
+    glm::quat rotation;
+    glm::vec4 perspective;
+    glm::decompose(GetWorldSpaceTransformMatrix(entity), scale, rotation, translation, skew, perspective);
+    return scale;
+}
+
 std::pair<glm::vec3, glm::quat> Scene::GetWorldPose(Entity entity)
 {
     const auto& transform = entity.GetComponent<TransformComponent>();
@@ -2134,7 +2145,9 @@ void Scene::OnRuntimeStart()
     auto view3d = m_registry.view<TransformComponent, RigidBody3DComponent>();
     for (auto entity : view3d)
     {
-        auto [transform, rb3d] = view3d.get<TransformComponent, RigidBody3DComponent>(entity);
+        auto& rb3d = view3d.get<RigidBody3DComponent>(entity);
+        // The size the entity is drawn at, its parents' scale included.
+        const glm::vec3 scale = GetWorldScale(Entity{entity, this});
 
         const bool dynamic = rb3d.Type == RigidBody3DComponent::BodyType::Dynamic;
         JPH::ShapeRefC shape = nullptr;
@@ -2147,7 +2160,7 @@ void Scene::OnRuntimeStart()
         if (m_registry.all_of<BoxCollider3DComponent>(entity))
         {
             auto& bc = m_registry.get<BoxCollider3DComponent>(entity);
-            glm::vec3 scaleExtents = bc.HalfExtent * transform.Scale;
+            glm::vec3 scaleExtents = bc.HalfExtent * scale;
             shape = new JPH::BoxShape(JPH::Vec3(scaleExtents.x, scaleExtents.y, scaleExtents.z));
             offset = bc.Offset;
             rotation = bc.Rotation;
@@ -2157,7 +2170,7 @@ void Scene::OnRuntimeStart()
         else if (m_registry.all_of<SphereCollider3DComponent>(entity))
         {
             auto& sc = m_registry.get<SphereCollider3DComponent>(entity);
-            float maxScale = std::max(std::max(transform.Scale.x, transform.Scale.y), transform.Scale.z);
+            float maxScale = std::max(std::max(scale.x, scale.y), scale.z);
             shape = new JPH::SphereShape(sc.Radius * maxScale);
             offset = sc.Offset;
             rotation = sc.Rotation;
@@ -2167,8 +2180,8 @@ void Scene::OnRuntimeStart()
         else if (m_registry.all_of<CapsuleCollider3DComponent>(entity))
         {
             auto& cc = m_registry.get<CapsuleCollider3DComponent>(entity);
-            float maxScale = std::max(transform.Scale.x, transform.Scale.z);
-            shape = new JPH::CapsuleShape(cc.HalfHeight * transform.Scale.y, cc.Radius * maxScale);
+            float maxScale = std::max(scale.x, scale.z);
+            shape = new JPH::CapsuleShape(cc.HalfHeight * scale.y, cc.Radius * maxScale);
             offset = cc.Offset;
             rotation = cc.Rotation;
             friction = cc.Friction;
@@ -2177,8 +2190,8 @@ void Scene::OnRuntimeStart()
         else if (m_registry.all_of<CylinderCollider3DComponent>(entity))
         {
             auto& cc = m_registry.get<CylinderCollider3DComponent>(entity);
-            const float radius = cc.Radius * std::max(transform.Scale.x, transform.Scale.z);
-            const float halfHeight = cc.HalfHeight * transform.Scale.y;
+            const float radius = cc.Radius * std::max(scale.x, scale.z);
+            const float halfHeight = cc.HalfHeight * scale.y;
             // Jolt rounds the edges by a convex radius that must fit inside the
             // cylinder: a thin wheel gets a smaller one than the default.
             const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min(radius, halfHeight));
@@ -2202,8 +2215,8 @@ void Scene::OnRuntimeStart()
                 convex = true;
             }
             const auto* model = m_registry.try_get<Model3DComponent>(entity);
-            shape = CreateModelShape(model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr,
-                                     transform.Scale, convex, name);
+            shape = CreateModelShape(model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr, scale,
+                                     convex, name);
             friction = mc.Friction;
             restitution = mc.Restitution;
         }
@@ -2213,12 +2226,11 @@ void Scene::OnRuntimeStart()
             // The offset is in the entity's space, so it scales with the entity like the shape does.
             if (offset != glm::vec3(0.0f) || rotation != glm::vec3(0.0f))
             {
-                const glm::vec3& scale = transform.Scale;
                 if (rotation != glm::vec3(0.0f) && (scale.x != scale.y || scale.y != scale.z))
                     UHE_CORE_WARN("Physics: '{0}' has a rotated collider and a non-uniform scale; the scale "
                                   "stretches the collider along its own axes, not the entity's",
                                   m_registry.get<TagComponent>(entity).Tag);
-                const glm::vec3 at = offset * transform.Scale;
+                const glm::vec3 at = offset * scale;
                 const glm::quat turn(rotation);
                 shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z),
                                                         JPH::Quat(turn.x, turn.y, turn.z, turn.w), shape);
