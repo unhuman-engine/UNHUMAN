@@ -72,7 +72,20 @@ jobs:
       # all along but never run, so MSVC-only breakage (a macro, a path, a
       # socket call) passed CI as long as it compiled.
       - name: Unit tests
+        id: unit-tests
         run: ctest --test-dir build -L unit --output-on-failure
+
+      # The MSVC-built harnesses, so a Windows-only failure can be rerun and
+      # debugged off the runner (they run under Wine).
+      - name: Upload the unit tests after a failure
+        if: failure() && steps.unit-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-windows
+          path: |
+            bin/Release-windows-x64/*_test.exe
+            bin/Release-windows-x64/*.dll
+          retention-days: 7
 
       # The editor bundle and PondDemo exported as a game, as zips (see
       # script/package.py). No GPU here to run the game; the Linux job does.
