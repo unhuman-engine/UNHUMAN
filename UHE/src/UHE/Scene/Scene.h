@@ -138,6 +138,13 @@ public:
     // Local transform of 'entity' that yields 'worldTransform' under its
     // current parent chain.
     void SetLocalTransformFromWorld(Entity entity, const glm::mat4& worldTransform);
+    /// The world position and rotation the parent chain gives \p entity, scale left out.
+    std::pair<glm::vec3, glm::quat> GetWorldPose(Entity entity);
+    /// Writes the local translation and rotation that put \p entity at a world
+    /// pose under its parents, keeping its scale, and its Euler angles when
+    /// they already give that rotation. A rigid body's pose reaches its entity
+    /// through this.
+    void SetLocalPoseFromWorld(Entity entity, const glm::vec3& position, const glm::quat& rotation);
 
     void OnViewportResize(u32 width, u32 height);
 
@@ -376,6 +383,16 @@ private:
     // blends from these to the current ones. Refilled every tick into the same
     // storage, so a tick allocates nothing for it.
     std::vector<std::pair<entt::entity, TransformComponent>> m_PreviousTickPose;
+    // The bodies with a parent that moved this tick, written back after the
+    // others in depth order; kept to reuse its storage.
+    struct ParentedBodyPose
+    {
+        entt::entity Entity;
+        glm::vec3 Position;
+        glm::quat Rotation;
+        u32 Depth;
+    };
+    std::vector<ParentedBodyPose> m_ParentedBodyPoses;
     // False after a manual StepSimulation(): the user asked to see exactly
     // that tick, not a blend toward it.
     bool m_InterpolateRender = false;

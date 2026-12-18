@@ -410,7 +410,8 @@ std::string DescribeEntity(Scene& scene, entt::entity handle)
 /// a script that moves the entity moves the body with it.
 void MoveBody(Scene& scene, entt::entity handle, const TransformComponent& transform)
 {
-    Physics::SetBodyPose(scene, static_cast<u32>(handle), transform.Translation, glm::quat(transform.Rotation));
+    const auto [position, rotation] = scene.GetWorldPose(Entity{handle, &scene});
+    Physics::SetBodyPose(scene, static_cast<u32>(handle), position, rotation);
     const auto* rb2d = scene.GetRegistry().try_get<RigidBody2DComponent>(handle);
     if (rb2d != nullptr && b2Body_IsValid(rb2d->RuntimeBody))
     {

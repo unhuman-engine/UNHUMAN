@@ -475,13 +475,7 @@ bool SetBodyPose(Scene& scene, u32 entity, const glm::vec3& position, const glm:
     const glm::quat unit = glm::normalize(rotation);
     bodies->SetPositionAndRotation(body, JPH::RVec3(position.x, position.y, position.z),
                                    JPH::Quat(unit.x, unit.y, unit.z, unit.w), JPH::EActivation::Activate);
-    // A body's transform holds its world pose, as the tick writes it back.
-    // Angles that already describe the rotation are kept as the caller wrote
-    // them, rather than replaced by an equivalent triple.
-    auto& transform = registry.get<TransformComponent>(handle);
-    transform.Translation = position;
-    if (std::abs(glm::dot(glm::quat(transform.Rotation), unit)) < 1.0f - 1e-6f)
-        transform.Rotation = glm::eulerAngles(unit);
+    scene.SetLocalPoseFromWorld(Entity{handle, &scene}, position, unit);
     return true;
 }
 

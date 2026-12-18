@@ -1220,6 +1220,67 @@ static void TestBodyControl()
     }
 }
 
+/// A body under a parent: simulated where it is seen, its entity's local pose
+/// following it.
+static void TestParentedBodies()
+{
+    std::cout << "TestParentedBodies\n";
+    constexpr int kSecond = 120;
+    const auto id = [](Entity e) { return static_cast<u32>(static_cast<entt::entity>(e)); };
+    const auto worldOf = [](Ref<Scene>& scene, Entity e)
+    { return glm::vec3(scene->GetWorldSpaceTransformMatrix(e)[3]); };
+    const auto close = [](const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 1e-3f; };
+
+    auto scene = CreateRef<Scene>();
+    // Jolt multiplies frictions: a slick floor lets the cart slide, and the
+    // crate still grips the cart.
+    MakeFloor(scene).GetComponent<BoxCollider3DComponent>().Friction = 0.0f;
+    // A rig 5 m along x, turned a quarter about +Y: its local +x points along world -z.
+    Entity rig = scene->CreateEntity("Rig");
+    rig.GetComponent<TransformComponent>().Translation = {5.0f, 0.0f, 0.0f};
+    rig.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
+    Entity box = scene->CreateChildEntity(rig, "Box");
+    // A cart sliding along x with a crate riding on it: a body under a body.
+    Entity cart = scene->CreateEntity("Cart");
+    cart.GetComponent<TransformComponent>().Translation = {-4.0f, 0.5f, 3.0f};
+    Entity crate = scene->CreateChildEntity(cart, "Crate");
+    EditorCamera camera;
+    scene->OnUpdateEditor(Timestep(0.016f), camera); // attaches the deferred children
+    box.GetComponent<TransformComponent>().Translation = {1.0f, 2.0f, 0.0f};
+    crate.GetComponent<TransformComponent>().Translation = {0.0f, 1.0f, 0.0f};
+    for (Entity e : {box, cart, crate})
+    {
+        MakeDynamic(e);
+        e.AddComponent<BoxCollider3DComponent>().HalfExtent = glm::vec3(0.5f);
+    }
+    cart.GetComponent<BoxCollider3DComponent>().HalfExtent = {1.0f, 0.5f, 1.0f};
+    cart.GetComponent<BoxCollider3DComponent>().Friction = 1.0f;
+    crate.GetComponent<BoxCollider3DComponent>().Friction = 1.0f;
+
+    scene->OnRuntimeStart();
+    CHECK(close(Physics::GetBodyState(*scene, id(box))->Position, {5.0f, 2.0f, -1.0f}),
+          "a body starts where its parents put it, not at its local translation");
+    Physics::SetLinearVelocity(*scene, id(cart), {2.0f, 0.0f, 0.0f});
+    for (int i = 0; i < kSecond; ++i)
+        scene->StepSimulation();
+
+    // Resting contact leaves a few millimetres of penetration.
+    const auto landed = [](const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 0.01f; };
+    CHECK(landed(worldOf(scene, box), {5.0f, 0.5f, -1.0f}) &&
+              landed(box.GetComponent<TransformComponent>().Translation, {1.0f, 0.5f, 0.0f}),
+          "it lands below where it started, and its local pose says so in its parent's frame");
+    const glm::vec3 crateBody = Physics::GetBodyState(*scene, id(crate))->Position;
+    std::cout << "  crate body at x " << crateBody.x << ", seen at x " << worldOf(scene, crate).x << "\n";
+    // The cart shares its momentum with the crate it carries: both end near x = -3.
+    CHECK(crateBody.x > -3.5f && close(worldOf(scene, crate), crateBody),
+          "a body riding a moving body is drawn where it is, its parent placed first");
+
+    CHECK(Physics::SetBodyPose(*scene, id(box), {6.0f, 3.0f, 0.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) &&
+              close(worldOf(scene, box), {6.0f, 3.0f, 0.0f}),
+          "a teleport of a parented body puts its entity there too");
+    scene->OnRuntimeStop();
+}
+
 /// Cylinder and mesh colliders, checked by how the bodies move.
 static void TestColliderShapes()
 {
@@ -1655,6 +1716,7 @@ int main()
     TestMassProperties();
     TestLidar();
     TestBodyControl();
+    TestParentedBodies();
     TestHierarchy();
     TestRecursiveDestroy();
     TestScriptLifetime();

@@ -1004,6 +1004,42 @@ glm::mat4 Scene::GetWorldSpaceTransformMatrix(Entity entity)
     return world;
 }
 
+std::pair<glm::vec3, glm::quat> Scene::GetWorldPose(Entity entity)
+{
+    const auto& transform = entity.GetComponent<TransformComponent>();
+    Entity parent = GetParentEntity(entity);
+    if (!parent)
+        return {transform.Translation, glm::quat(transform.Rotation)};
+    glm::vec3 scale, translation, skew;
+    glm::quat rotation;
+    glm::vec4 perspective;
+    glm::decompose(GetWorldSpaceTransformMatrix(entity), scale, rotation, translation, skew, perspective);
+    return {translation, glm::normalize(rotation)};
+}
+
+void Scene::SetLocalPoseFromWorld(Entity entity, const glm::vec3& position, const glm::quat& rotation)
+{
+    auto& transform = entity.GetComponent<TransformComponent>();
+    glm::vec3 localPosition = position;
+    glm::quat localRotation = rotation;
+    if (Entity parent = GetParentEntity(entity))
+    {
+        glm::vec3 parentScale, parentPosition, skew;
+        glm::quat parentRotation;
+        glm::vec4 perspective;
+        glm::decompose(GetWorldSpaceTransformMatrix(parent), parentScale, parentRotation, parentPosition, skew,
+                       perspective);
+        const glm::quat toParent = glm::inverse(glm::normalize(parentRotation));
+        // Exact under a uniformly scaled parent; a non-uniform scale shears
+        // what is below it, which no local translation and rotation reproduce.
+        localPosition = (toParent * (position - parentPosition)) / parentScale;
+        localRotation = toParent * rotation;
+    }
+    transform.Translation = localPosition;
+    if (std::abs(glm::dot(glm::quat(transform.Rotation), localRotation)) < 1.0f - 1e-6f)
+        transform.Rotation = glm::eulerAngles(localRotation);
+}
+
 void Scene::SetLocalTransformFromWorld(Entity entity, const glm::mat4& worldTransform)
 {
     if (!entity || !entity.HasComponent<TransformComponent>())
@@ -1783,11 +1819,31 @@ void Scene::StepSimulation()
             JPH::RVec3 position;
             JPH::Quat rotation;
             bodies.GetPositionAndRotation(bodyID, position, rotation);
-            transform->Translation = glm::vec3(position.GetX(), position.GetY(), position.GetZ());
+            const glm::vec3 worldPosition(position.GetX(), position.GetY(), position.GetZ());
             // glm::quat constructor is (w, x, y, z)
-            transform->Rotation =
-                glm::eulerAngles(glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()));
+            const glm::quat worldRotation(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ());
+            const auto* relationship = m_registry.try_get<RelationshipComponent>(entity);
+            if (relationship != nullptr && relationship->Parent != 0)
+            {
+                m_ParentedBodyPoses.push_back({entity, worldPosition, worldRotation, 0});
+                continue;
+            }
+            transform->Translation = worldPosition;
+            transform->Rotation = glm::eulerAngles(worldRotation);
         }
+
+        // A body under a parent is simulated in world space like any other; its
+        // entity takes the local pose that puts it there. Parents first, so a
+        // body under another body is placed against where that one is now.
+        for (ParentedBodyPose& pose : m_ParentedBodyPoses)
+        {
+            for (Entity up = GetParentEntity(Entity{pose.Entity, this}); up; up = GetParentEntity(up))
+                ++pose.Depth;
+        }
+        std::ranges::sort(m_ParentedBodyPoses, {}, &ParentedBodyPose::Depth);
+        for (const ParentedBodyPose& pose : m_ParentedBodyPoses)
+            SetLocalPoseFromWorld(Entity{pose.Entity, this}, pose.Position, pose.Rotation);
+        m_ParentedBodyPoses.clear();
     }
 
     // After the poses are written back: a hook sees where the contact left its entity.
@@ -2196,14 +2252,10 @@ void Scene::OnRuntimeStart()
                 layer = 1; // Layers::MOVING
             }
 
-            glm::quat q = glm::quat(transform.Rotation);
-            JPH::BodyCreationSettings bodySettings(
-                shape, 
-                JPH::Vec3(transform.Translation.x, transform.Translation.y, transform.Translation.z),
-                JPH::Quat(q.x, q.y, q.z, q.w), 
-                motionType, 
-                layer
-            );
+            // Where the entity is seen, under whatever parents it has: the body lives in world space.
+            const auto [position, q] = GetWorldPose(Entity{entity, this});
+            JPH::BodyCreationSettings bodySettings(shape, JPH::Vec3(position.x, position.y, position.z),
+                                                   JPH::Quat(q.x, q.y, q.z, q.w), motionType, layer);
 
             bodySettings.mFriction = friction;
             bodySettings.mRestitution = restitution;
