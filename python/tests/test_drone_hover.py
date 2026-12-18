@@ -46,6 +46,15 @@ def test_climbs_to_a_target_overhead_and_holds_it(env):
     assert observation[4] > 0.999, "it stayed level"
 
 
+def test_an_airborne_start_hovers_on_the_hover_command(env):
+    start, _ = env.reset(seed=0, options={"start_height": 2.5})
+    observation = start
+    for _ in range(120):
+        observation, _, terminated, _, _ = env.step(np.full(4, HOVER_COMMAND))
+        assert not terminated
+    assert np.allclose(observation, start, atol=1e-3), "it neither sagged nor drifted"
+
+
 def test_more_thrust_at_the_front_pitches_the_nose_up(env):
     observation, _ = env.reset(seed=0)
     for _ in range(30):  # off the pad first

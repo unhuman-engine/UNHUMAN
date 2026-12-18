@@ -52,10 +52,15 @@ class DroneHoverEnv(gym.Env):
     The target is drawn at reset: up to 1.5 m to either side of the pad, 1.5
     to 3.5 m high. reset(options={"target": (dx, height, dz)}) picks it
     instead, the same way: offsets from the pad and a height over the ground.
+    reset(options={"start_height": h}) starts the drone above the pad instead
+    of on it, h metres over the ground like a target's height, level, still
+    and with its motors at hover thrust.
 
-    Reward per step: 1 for staying airborne, minus half the distance to the
-    target in metres, minus a little for spinning. Tilting past 75 degrees or
-    straying 8 m from the target ends the episode with -10.
+    Reward per step: exp(-(d + 0.05 w)) for a distance d to the target in
+    metres and a spin w in rad/s, so 1 holding still on the target. It is
+    never negative, so ending an episode early never pays, and nearly all of
+    it is earned near the target rather than for merely staying up. Tilting
+    past 75 degrees or straying 8 m from the target ends the episode with -10.
     """
 
     metadata = {"render_modes": []}
@@ -83,7 +88,12 @@ class DroneHoverEnv(gym.Env):
         self._session.set_script_enabled(self._drone, False)
         self._thrust[:] = 0.0
         self._steps = 0
-        start = self._session.body_state(self._drone).position.astype(np.float64)
+        state = self._session.body_state(self._drone)
+        start = state.position.astype(np.float64)
+        if options and "start_height" in options:
+            start[1] = options["start_height"]
+            self._session.set_pose(self._drone, start, state.rotation)
+            self._thrust[:] = MASS * GRAVITY / 4
         if options and "target" in options:
             offset = np.asarray(options["target"], dtype=np.float64)
         else:
@@ -111,7 +121,7 @@ class DroneHoverEnv(gym.Env):
         distance = float(np.linalg.norm(self._target - state.position))
         up = rotation_matrix(state.rotation)[:, 1]
         crashed = up[1] < np.cos(np.radians(75.0)) or distance > 8.0
-        reward = -10.0 if crashed else 1.0 - 0.5 * distance - 0.05 * float(np.linalg.norm(state.angular_velocity))
+        reward = -10.0 if crashed else float(np.exp(-distance - 0.05 * np.linalg.norm(state.angular_velocity)))
         truncated = not crashed and self._steps >= self._max_steps
         return self._observe(state), reward, crashed, truncated, {"distance": distance}
 

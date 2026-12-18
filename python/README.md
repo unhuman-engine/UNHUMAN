@@ -60,3 +60,20 @@ observation, reward, terminated, truncated, info = env.step(env.action_space.sam
 Sessions in one process are independent, so `gymnasium.vector.SyncVectorEnv`
 works; `AsyncVectorEnv` spreads the stepping over processes. Calls into one
 process's engine must come from one thread.
+
+## Training without a deep-learning library
+
+`examples/train_hover.py` trains a linear policy for `uhe/DroneHover-v0` with
+Augmented Random Search, in numpy, over a pool of worker processes:
+
+```bash
+python examples/train_hover.py --save hover.npz   # about five minutes on 6 workers
+python examples/train_hover.py --play hover.npz   # mean return and final distance over 10 fixed targets
+```
+
+With the defaults (50 iterations, 32 directions, seed 0) the drone ends 0.07 m
+from its target on average, against 2.6 m for the constant hover command,
+which never leaves the pad. A run depends only on `--seed`. Training episodes
+start in the air (`reset(options={"start_height": 2.5})`); on the pad, staying
+put is the safest thing a random perturbation finds, and the search never
+learns to fly.
