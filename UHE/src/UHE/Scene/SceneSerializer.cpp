@@ -166,6 +166,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "BoxCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << bc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << bc3d.Rotation;
         out << YAML::Key << "HalfExtent" << YAML::Value << bc3d.HalfExtent;
         out << YAML::Key << "Friction" << YAML::Value << bc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << bc3d.Restitution;
@@ -179,6 +180,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "SphereCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << sc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << sc3d.Rotation;
         out << YAML::Key << "Radius" << YAML::Value << sc3d.Radius;
         out << YAML::Key << "Friction" << YAML::Value << sc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << sc3d.Restitution;
@@ -192,6 +194,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "CapsuleCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << cc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << cc3d.Rotation;
         out << YAML::Key << "Radius" << YAML::Value << cc3d.Radius;
         out << YAML::Key << "HalfHeight" << YAML::Value << cc3d.HalfHeight;
         out << YAML::Key << "Friction" << YAML::Value << cc3d.Friction;
@@ -204,6 +207,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
         const auto& cylinder = entity.GetComponent<CylinderCollider3DComponent>();
         out << YAML::Key << "CylinderCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << cylinder.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << cylinder.Rotation;
         out << YAML::Key << "Radius" << YAML::Value << cylinder.Radius;
         out << YAML::Key << "HalfHeight" << YAML::Value << cylinder.HalfHeight;
         out << YAML::Key << "Friction" << YAML::Value << cylinder.Friction;
@@ -1140,6 +1144,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& bc3d = entity.AddComponent<BoxCollider3DComponent>();
             bc3d.Offset = bc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(bc3dNode, "Rotation", bc3d.Rotation);
             bc3d.HalfExtent = bc3dNode["HalfExtent"].as<glm::vec3>();
             bc3d.Friction = bc3dNode["Friction"].as<float>();
             bc3d.Restitution = bc3dNode["Restitution"].as<float>();
@@ -1151,6 +1156,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& sc3d = entity.AddComponent<SphereCollider3DComponent>();
             sc3d.Offset = sc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(sc3dNode, "Rotation", sc3d.Rotation);
             sc3d.Radius = sc3dNode["Radius"].as<float>();
             sc3d.Friction = sc3dNode["Friction"].as<float>();
             sc3d.Restitution = sc3dNode["Restitution"].as<float>();
@@ -1162,6 +1168,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& cc3d = entity.AddComponent<CapsuleCollider3DComponent>();
             cc3d.Offset = cc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(cc3dNode, "Rotation", cc3d.Rotation);
             cc3d.Radius = cc3dNode["Radius"].as<float>();
             cc3d.HalfHeight = cc3dNode["HalfHeight"].as<float>();
             cc3d.Friction = cc3dNode["Friction"].as<float>();
@@ -1173,6 +1180,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             auto& cylinder = entity.AddComponent<CylinderCollider3DComponent>();
             const std::string& name = entity.GetComponent<TagComponent>().Tag;
             ReadOptional(cylinderNode, "Offset", cylinder.Offset);
+            ReadOptional(cylinderNode, "Rotation", cylinder.Rotation);
             ReadPositive(cylinderNode, "Radius", cylinder.Radius, name);
             ReadPositive(cylinderNode, "HalfHeight", cylinder.HalfHeight, name);
             ReadOptional(cylinderNode, "Friction", cylinder.Friction);

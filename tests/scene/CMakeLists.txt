@@ -28,6 +28,11 @@ add_executable(scene_test
     ${SCENE_SRC_DIR}/AssetsManager/VfsSystem.cpp
     ${SCENE_SRC_DIR}/Physics/PhysicsSystem3D.cpp
     ${SCENE_SRC_DIR}/Physics/Joints3D.cpp
+    # The URDF importer, its XML reader, and the glTF it writes for visuals.
+    ${SCENE_SRC_DIR}/Physics/UrdfImport.cpp
+    ${SCENE_SRC_DIR}/Core/Xml.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/PrimitiveGltf.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/AssetImport.cpp
     ${SCENE_SRC_DIR}/Math/Math.cpp
     ${SCENE_SRC_DIR}/Debug/TracySetup.cpp
     # SpriteAnimation::Tick is invoked from RenderSprites (stubbed renderer,

@@ -55,6 +55,8 @@ private:
     void SaveSceneAs();
     /// @brief File > Export Game: writes the open project out as a standalone game (GameExporter).
     void ExportGame();
+    /// @brief File > Import URDF: builds a robot into the open scene, its visuals under Assets/Models/<robot>/.
+    void ImportUrdf();
     void OpenScene(const std::filesystem::path& path, bool notify = true);
 
     // Project lifecycle: the editor has no asset root until a project is open.

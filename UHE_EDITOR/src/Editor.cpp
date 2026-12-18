@@ -28,6 +28,7 @@
 #include "UHE/Core/Console.h"
 #include "UHE/Debug/RenderDoc.h"
 #include "UHE/Math/Math.h"
+#include "UHE/Physics/UrdfImport.h"
 #include "UHE/RHI/FrameGraph/FrameGraph.h"
 #include "UHE/RHI/RHICommandBuffer.h"
 #include "UHE/RHI/RHITexture.h"
@@ -1110,6 +1111,28 @@ void Editor::OpenScene()
     {
         OpenScene(filepath);
     }
+}
+
+void Editor::ImportUrdf()
+{
+    if (!m_Project)
+        return;
+    const std::string file = FileDialogs::OpenFile("URDF robot (*.urdf)\0*.urdf\0", ProjectAssetPath().string());
+    if (file.empty())
+        return;
+    Physics::UrdfImportOptions options;
+    options.VisualFolder = m_Project->AssetPath / "Models";
+    options.AssetRoot = m_Project->AssetPath;
+    std::string error;
+    Entity robot = Physics::ImportUrdf(*m_ActiveScene, file, options, error);
+    if (!robot)
+    {
+        UHE_CORE_ERROR("Import URDF: {0}", error);
+        Notify(NotificationCenter::Kind::Error, "Could not import URDF", error);
+        return;
+    }
+    m_SceneHireacyPanel.SetSelectedEntity(robot);
+    Notify(NotificationCenter::Kind::Success, "Imported robot", robot.GetComponent<TagComponent>().Tag);
 }
 
 void Editor::OpenScene(const std::filesystem::path& path, bool notify)
@@ -2199,6 +2222,8 @@ std::vector<CommandPalette::Command> Editor::BuildCommands()
     add("New Scene", "File", "Ctrl+N", true, [this] { NewScene(); });
     add("Open Scene...", "File", "Ctrl+O", true, [this] { OpenScene(); });
     add("Save Scene As...", "File", "Ctrl+S", true, [this] { SaveSceneAs(); });
+    add("Import URDF...", "File", "", m_Project.has_value() && m_SceneState == SceneState::Edit,
+        [this] { ImportUrdf(); });
     add("Export Game...", "File", "", m_Project.has_value(), [this] { ExportGame(); });
     add("Open Project...", "File", "", true,
         [this]
@@ -2304,6 +2329,10 @@ void Editor::DrawMainMenuBar()
             OpenScene();
         if (ImGui::MenuItem("Save Scene As...", "Ctrl+S"))
             SaveSceneAs();
+        // Its visuals are written into the project, and Play would drop what it adds.
+        if (ImGui::MenuItem("Import URDF...", nullptr, false,
+                            m_Project.has_value() && m_SceneState == SceneState::Edit))
+            ImportUrdf();
         ImGui::Separator();
         if (ImGui::MenuItem("Open Project..."))
         {

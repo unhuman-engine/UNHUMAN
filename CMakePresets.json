@@ -130,6 +130,6 @@
     { "name": "lsan", "configurePreset": "lsan" },
     { "name": "tsan", "configurePreset": "tsan" },
     { "name": "msan", "configurePreset": "msan" },
-    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_cooked_container", "fuzz_cooked_model", "fuzz_ktx2"] }
+    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_cooked_container", "fuzz_cooked_model", "fuzz_ktx2", "fuzz_websocket", "fuzz_xml"] }
   ]
 }

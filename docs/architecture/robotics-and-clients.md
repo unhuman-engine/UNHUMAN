@@ -131,6 +131,44 @@ CI or by hand.
   client. `UHEGAME` becomes the first client.
 - Acceptance: two clients join a server-run scene and see each other move.
 
+## Robots from URDF
+
+`Physics::ImportUrdf` (`UHE/src/UHE/Physics/UrdfImport.{h,cpp}`, File > Import
+URDF... in the editor) builds a robot that simulates on the Jolt path, which
+otherwise only the MuJoCo backend could load. The file is read by the engine's
+own XML reader (`UHE/src/UHE/Core/Xml.h`, bounded in size and depth, fuzzed by
+`tests/fuzz/fuzz_xml.cpp`).
+
+- One entity per link under a root entity named after the robot, which the
+  options place. The links with bodies are siblings, each holding its pose in
+  the robot's frame, composed down the joint tree.
+- Axes convert as MuJoCo's do (`Physics/ZUp.h`): URDF `(x, y, z)` is the
+  engine's `(x, z, -y)`, forward stays +X and a URDF yaw is a turn about +Y.
+- A link gets a rigid body with its first box, sphere or cylinder collision;
+  a collider's `Rotation` carries the collision's rpy (a wheel's cylinder on
+  its side). Colliders get friction 1, MuJoCo's default, since URDF has none.
+  `<inertial>` gives the mass, the centre of mass and the diagonal of the
+  tensor in the link frame (a warning when its products of inertia are not
+  small).
+- A link with neither mass nor a collision is a frame that rides on its
+  parent's body; one with mass but no collision gets a tiny sensor sphere so
+  it still carries its mass and joints. With a fixed base (or a root link
+  named `world`), massless links welded to the base are static and a root
+  link with mass is welded to the world.
+- Joints sit on the child with the child's frame as the joint frame:
+  revolute and continuous are hinges, prismatic a slider, fixed a weld,
+  floating none. Limits are moved to hold the start pose, where the encoders
+  read zero, and a hinge's to [-pi, pi], with a warning. `effort` is the
+  motor's force limit and `<dynamics friction>` the joint friction.
+- Not imported, with a warning: mesh visuals and collisions, planar joints,
+  every collision after a link's first. Box, sphere and cylinder visuals are
+  glTF files written under the project's `Assets/Models/<robot>/`.
+- Acceptance: `tests/scene` imports a differential drive, checks its poses,
+  axes, masses and joints, drives it forward along +X and turns it about +Y
+  with its wheel motors, and moves a URDF arm's shoulder with a position
+  motor; malformed files (missing links, cycles, two roots, non-numbers) are
+  refused with their line.
+
 ## Determinism, because training depends on it
 
 - Fixed step everywhere in the sim path (P0); the render path may still run at

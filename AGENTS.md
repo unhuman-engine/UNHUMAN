@@ -200,7 +200,9 @@ here. Follow them; if a rule is wrong, change it here first.
   encoder: the engine glob excludes that folder, and MuJoCo's headers stay
   private to it because its include folder ships its own `imgui.h`. It
   converts at the boundary, MuJoCo's Z-up `(x, y, z)` to the engine's
-  `(x, z, -y)`; never hand MuJoCo-space values to engine code.
+  `(x, z, -y)`; never hand MuJoCo-space values to engine code. The URDF
+  importer converts with the same functions (`Physics/ZUp.h`), so a robot
+  faces the same way in both backends: change the convention there or nowhere.
 - **The training API is plain C, and `python/` is its only binding.**
   `UHE/src/UHE/Sim/SimApi.h` is what a trainer links or loads: no C++ type
   and no exception crosses it (`Guard` turns them into `uhe_last_error`),

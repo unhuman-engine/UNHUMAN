@@ -225,6 +225,17 @@ static void DrawVec3Control(const char* label, glm::vec3& value, f32 resetValue 
     ImGui::PopID();
 }
 
+/// @brief DrawVec3Control for Euler radians, edited in degrees.
+static void DrawRotationControl(const char* label, glm::vec3& radians)
+{
+    // Written back only when edited: a round trip through degrees every frame would nudge the stored value.
+    const glm::vec3 shown = glm::degrees(radians);
+    glm::vec3 edited = shown;
+    DrawVec3Control(label, edited);
+    if (edited != shown)
+        radians = glm::radians(edited);
+}
+
 /**
  * @brief Tree node flags of an inspector section header.
  *
@@ -558,9 +569,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
                                               [](auto& components)
                                               {
                                                   DrawVec3Control("Translation", components.Translation);
-                                                  glm::vec3 rotation = glm::degrees(components.Rotation);
-                                                  DrawVec3Control("Rotation", rotation);
-                                                  components.Rotation = glm::radians(rotation);
+                                                  DrawRotationControl("Rotation", components.Rotation);
                                                   DrawVec3Control("Scale", components.Scale, 1.0f);
                                               });
 
@@ -760,6 +769,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             DrawVec3Control("Half Extent", components.HalfExtent);
             PropertyLabel("Friction");
             ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
@@ -772,6 +782,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             PropertyLabel("Radius");
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.0f, 100.0f);
             PropertyLabel("Friction");
@@ -785,6 +796,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             PropertyLabel("Radius");
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.0f, 100.0f);
             PropertyLabel("Half Height");
@@ -800,6 +812,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             PropertyLabel("Radius");
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.001f, 100.0f);
             PropertyLabel("Half Height");

@@ -19,6 +19,8 @@
 #include "UHE/Math/Math.h"
 #include "UHE/Physics/Joints3D.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
+#include "UHE/Physics/UrdfImport.h"
+#include "UHE/Physics/ZUp.h"
 #include "UHE/Renderer/EditorCamera.h"
 #include "UHE/Scene/Components.h"
 #include "UHE/Scene/Entity.h"
@@ -1306,6 +1308,14 @@ static void TestColliderShapes()
         auto& side = lying.AddComponent<CylinderCollider3DComponent>();
         side.Radius = 0.3f;
         side.HalfHeight = 0.5f;
+        // Laid down by its collider's Rotation instead of the entity's, as an imported wheel is.
+        Entity turned = scene->CreateEntity("Turned");
+        turned.GetComponent<TransformComponent>().Translation = {0.0f, 0.35f, 0.0f};
+        MakeDynamic(turned);
+        auto& turnedSide = turned.AddComponent<CylinderCollider3DComponent>();
+        turnedSide.Radius = 0.3f;
+        turnedSide.HalfHeight = 0.5f;
+        turnedSide.Rotation = {0.0f, 0.0f, glm::half_pi<float>()};
 
         scene->OnRuntimeStart();
         const glm::vec3 standingStart = standing.GetComponent<TransformComponent>().Translation;
@@ -1322,6 +1332,28 @@ static void TestColliderShapes()
         const float spin = std::fabs(bodies.GetAngularVelocity(BodyOf(lying)).GetX());
         std::cout << "  rolled to z = " << at.z << " at " << speed << " m/s, " << spin << " rad/s\n";
         CHECK(std::fabs(spin * 0.3f - speed) < 0.1f * speed, "rolling, not sliding: speed = spin * radius");
+        const float turnedZ = turned.GetComponent<TransformComponent>().Translation.z;
+        CHECK(std::fabs(turnedZ - at.z) < 0.05f * at.z,
+              "a cylinder laid down by its collider's Rotation rolls as far as one laid down by its entity's");
+        scene->OnRuntimeStop();
+    }
+
+    // The Rotation turns a collider about its own centre, which the Offset places.
+    {
+        auto scene = CreateRef<Scene>();
+        Entity post = scene->CreateEntity("Post");
+        post.AddComponent<RigidBody3DComponent>(); // static
+        auto& box = post.AddComponent<BoxCollider3DComponent>();
+        box.HalfExtent = {1.0f, 0.1f, 0.1f};
+        box.Offset = {2.0f, 0.0f, 0.0f};
+        box.Rotation = {0.0f, 0.0f, glm::half_pi<float>()}; // the long side stands up
+        scene->OnRuntimeStart();
+        scene->StepSimulation();
+        const auto top = Physics::CastRay(*scene, {2.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f);
+        CHECK(top.has_value() && std::fabs(top->Distance - 4.0f) < 1e-3f,
+              "a box turned by its collider's Rotation stands 1 m tall, at its offset");
+        CHECK(!Physics::CastRay(*scene, {2.5f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f).has_value(),
+              "and no longer lies along the entity's X");
         scene->OnRuntimeStop();
     }
 
@@ -1700,6 +1732,416 @@ static void TestUI()
     CHECK(bc.Hovered, "the pointer is mapped into UI pixels");
 }
 
+// ---- URDF import: a robot from its description, simulated on the Jolt path ----
+static const std::filesystem::path& UrdfDir()
+{
+    static const std::filesystem::path dir = std::filesystem::temp_directory_path() / "uhe_urdf_test";
+    return dir;
+}
+
+static std::filesystem::path WriteUrdf(const std::string& name, const std::string& text)
+{
+    std::filesystem::create_directories(UrdfDir());
+    const std::filesystem::path path = UrdfDir() / name;
+    std::ofstream(path) << text;
+    return path;
+}
+
+static Entity ChildNamed(Ref<Scene>& scene, Entity parent, const std::string& name)
+{
+    for (const u64 id : parent.GetComponent<RelationshipComponent>().Children)
+    {
+        Entity child = scene->GetEntityWithUUID(id);
+        if (child && child.GetComponent<TagComponent>().Tag == name)
+            return child;
+    }
+    return {};
+}
+
+static bool Near(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-4f)
+{
+    return glm::length(a - b) < tolerance;
+}
+
+static glm::vec3 WorldPositionOf(Ref<Scene>& scene, Entity e)
+{
+    return glm::vec3(scene->GetWorldSpaceTransformMatrix(e)[3]);
+}
+
+/// The angle between the rotation Euler angles describe and the exact one, in degrees.
+static double DegreesOff(const glm::vec3& euler, const glm::dquat& exact)
+{
+    // From the difference's vector part: acos of a dot product near 1 cannot resolve a hundredth of a degree.
+    const glm::dquat difference = glm::conjugate(exact) * glm::dquat(glm::quat(euler));
+    return glm::degrees(2.0 *
+                        std::asin(std::min(1.0, glm::length(glm::dvec3(difference.x, difference.y, difference.z)))));
+}
+
+/// Heading about +Y of an entity's +X, in radians: positive turns +X toward -Z.
+static float YawOf(Entity e)
+{
+    const glm::vec3 forward = glm::quat(e.GetComponent<TransformComponent>().Rotation) * glm::vec3(1.0f, 0.0f, 0.0f);
+    return std::atan2(-forward.z, forward.x);
+}
+
+// A differential drive: a 0.4 x 0.3 x 0.1 base whose centre of mass sits 5 cm
+// back, two 10 cm wheels 0.4 m apart on continuous joints (cylinders turned
+// onto their side by rpy), and a caster ball welded under the back.
+static const char* kDiffDrive = R"(<?xml version="1.0"?>
+<robot name="diffbot">
+  <material name="blue"><color rgba="0.1 0.2 0.8 1"/></material>
+  <link name="base">
+    <inertial>
+      <origin xyz="-0.05 0 0"/>
+      <mass value="4"/>
+      <inertia ixx="0.033" ixy="0" ixz="0" iyy="0.057" iyz="0" izz="0.083"/>
+    </inertial>
+    <visual><geometry><box size="0.4 0.3 0.1"/></geometry><material name="blue"/></visual>
+    <collision><geometry><box size="0.4 0.3 0.1"/></geometry></collision>
+  </link>
+  <link name="left_wheel">
+    <inertial>
+      <origin rpy="1.5708 0 0"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.0013" iyy="0.0013" izz="0.0025"/>
+    </inertial>
+    <visual>
+      <origin rpy="1.5708 0 0"/>
+      <geometry><cylinder radius="0.1" length="0.04"/></geometry>
+      <material name="black"><color rgba="0 0 0 1"/></material>
+    </visual>
+    <collision><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.1" length="0.04"/></geometry></collision>
+  </link>
+  <link name="right_wheel">
+    <inertial>
+      <origin rpy="1.5708 0 0"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.0013" iyy="0.0013" izz="0.0025"/>
+    </inertial>
+    <collision><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.1" length="0.04"/></geometry></collision>
+  </link>
+  <link name="caster">
+    <inertial><mass value="0.1"/><inertia ixx="0.0001" iyy="0.0001" izz="0.0001"/></inertial>
+    <collision><geometry><sphere radius="0.05"/></geometry></collision>
+  </link>
+  <joint name="left_joint" type="continuous">
+    <parent link="base"/><child link="left_wheel"/>
+    <origin xyz="0 0.2 -0.05"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="5" velocity="20"/>
+  </joint>
+  <joint name="right_joint" type="continuous">
+    <parent link="base"/><child link="right_wheel"/>
+    <origin xyz="0 -0.2 -0.05"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="5" velocity="20"/>
+  </joint>
+  <joint name="caster_joint" type="fixed">
+    <parent link="base"/><child link="caster"/>
+    <origin xyz="-0.15 0 -0.1"/>
+  </joint>
+</robot>
+)";
+
+static void TestUrdfImport()
+{
+    std::cout << "TestUrdfImport\n";
+    std::filesystem::remove_all(UrdfDir());
+    constexpr float kRate = 240.0f;
+    Physics::UrdfImportOptions options;
+    options.Position = {0.0f, 0.15f, 0.0f}; // wheels and caster on the floor
+    options.VisualFolder = UrdfDir() / "Models";
+    options.AssetRoot = UrdfDir();
+    const std::filesystem::path diffDrive = WriteUrdf("diffbot.urdf", kDiffDrive);
+
+    {
+        auto scene = CreateRef<Scene>();
+        std::string error;
+        Entity root = Physics::ImportUrdf(*scene, diffDrive, options, error);
+        CHECK(root && error.empty(), "the differential drive imports: " + error);
+        if (!root)
+            return;
+        CHECK(root.GetComponent<TagComponent>().Tag == "diffbot" &&
+                  root.GetComponent<RelationshipComponent>().Children.size() == 4,
+              "one root named after the robot, one child per link");
+        Entity base = ChildNamed(scene, root, "base");
+        Entity left = ChildNamed(scene, root, "left_wheel");
+        Entity right = ChildNamed(scene, root, "right_wheel");
+        Entity caster = ChildNamed(scene, root, "caster");
+        if (!base || !left || !right || !caster)
+        {
+            CHECK(false, "every link is an entity named after it");
+            return;
+        }
+        // URDF (x, y, z) is the engine's (x, z, -y): left (+Y) is -Z, up is +Y.
+        CHECK(root.GetComponent<TransformComponent>().Translation == options.Position &&
+                  Near(base.GetComponent<TransformComponent>().Translation, {0.0f, 0.0f, 0.0f}) &&
+                  Near(WorldPositionOf(scene, base), {0.0f, 0.15f, 0.0f}) &&
+                  Near(WorldPositionOf(scene, left), {0.0f, 0.1f, -0.2f}) &&
+                  Near(WorldPositionOf(scene, right), {0.0f, 0.1f, 0.2f}) &&
+                  Near(WorldPositionOf(scene, caster), {-0.15f, 0.05f, 0.0f}),
+              "poses compose down the joint tree, converted from Z-up, under a root the options place");
+        const auto& box = base.GetComponent<BoxCollider3DComponent>();
+        CHECK(Near(box.HalfExtent, {0.2f, 0.05f, 0.15f}) && box.Rotation == glm::vec3(0.0f),
+              "the base box's height becomes Y");
+        const auto& tyre = left.GetComponent<CylinderCollider3DComponent>();
+        const glm::vec3 axle = glm::quat(tyre.Rotation) * glm::vec3(0.0f, 1.0f, 0.0f);
+        CHECK(std::abs(std::abs(axle.z) - 1.0f) < 1e-4f && std::abs(tyre.Radius - 0.1f) < 1e-6f &&
+                  std::abs(tyre.HalfHeight - 0.02f) < 1e-6f,
+              "rpy turns the wheel's cylinder onto its side: its axle along Z");
+        CHECK(caster.HasComponent<SphereCollider3DComponent>(), "the caster is a sphere");
+
+        const auto& baseBody = base.GetComponent<RigidBody3DComponent>();
+        const auto& wheelBody = left.GetComponent<RigidBody3DComponent>();
+        CHECK(baseBody.Type == RigidBody3DComponent::BodyType::Dynamic && baseBody.Mass == 4.0f &&
+                  wheelBody.Mass == 0.5f && caster.GetComponent<RigidBody3DComponent>().Mass == 0.1f,
+              "masses come from <inertial>");
+        CHECK(Near(baseBody.CenterOfMassOffset, {-0.05f, 0.0f, 0.0f}) && baseBody.OverrideInertia &&
+                  Near(baseBody.Inertia, {0.033f, 0.083f, 0.057f}, 1e-6f),
+              "the base's centre of mass and its inertia, URDF z becoming Y");
+        CHECK(wheelBody.OverrideInertia && Near(wheelBody.Inertia, {0.0013f, 0.0013f, 0.0025f}, 1e-6f),
+              "the wheel's tensor is turned from its inertial frame into the link's: the axle's moment on Z");
+
+        CHECK(!base.HasComponent<Joint3DComponent>(), "a floating base has no joint");
+        const auto& axleJoint = left.GetComponent<Joint3DComponent>();
+        CHECK(axleJoint.Type == Joint3DComponent::JointType::Hinge && !axleJoint.LimitsEnabled &&
+                  axleJoint.ConnectedEntity == base.GetUUID() && axleJoint.Anchor == glm::vec3(0.0f) &&
+                  Near(axleJoint.Axis, {0.0f, 0.0f, -1.0f}) && axleJoint.MotorMaxForce == 5.0f,
+              "a continuous joint is an unlimited hinge on the child, about the converted axis, to its parent");
+        const auto& weld = caster.GetComponent<Joint3DComponent>();
+        CHECK(weld.Type == Joint3DComponent::JointType::Fixed && weld.ConnectedEntity == base.GetUUID(),
+              "a fixed joint welds the caster to the base");
+
+        Entity look = ChildNamed(scene, base, "base visual");
+        const auto* model = look ? look.TryGetComponent<Model3DComponent>() : nullptr;
+        CHECK(model != nullptr && model->ModelPath == "Models/diffbot/base.gltf" &&
+                  std::filesystem::is_regular_file(UrdfDir() / "Models" / "diffbot" / "base.gltf") &&
+                  Near(look.GetComponent<TransformComponent>().Scale, {0.4f, 0.1f, 0.3f}),
+              "a box visual is a glTF under the visual folder, on a child of its link, scaled to size");
+        Entity wheelLook = ChildNamed(scene, left, "left_wheel visual");
+        CHECK(wheelLook && Near(wheelLook.GetComponent<TransformComponent>().Scale, {0.2f, 0.04f, 0.2f}) &&
+                  std::abs(std::abs((glm::quat(wheelLook.GetComponent<TransformComponent>().Rotation) *
+                                     glm::vec3(0.0f, 1.0f, 0.0f))
+                                        .z) -
+                           1.0f) < 1e-4f,
+              "the wheel's visual is turned like its collider");
+    }
+
+    // Drive: equal wheel speeds move it forward (URDF +X, the engine's +X), opposite ones turn it about +Y.
+    const auto drive = [&](float leftSpeed, float rightSpeed, float seconds, Entity* baseOut) -> Ref<Scene>
+    {
+        auto scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().TickRate = kRate;
+        MakeFloor(scene).GetComponent<BoxCollider3DComponent>().Friction = 1.0f;
+        std::string error;
+        Entity root = Physics::ImportUrdf(*scene, diffDrive, options, error);
+        Entity base = ChildNamed(scene, root, "base");
+        for (const auto& [name, speed] : {std::pair{"left_wheel", leftSpeed}, std::pair{"right_wheel", rightSpeed}})
+        {
+            auto& joint = ChildNamed(scene, root, name).GetComponent<Joint3DComponent>();
+            joint.Motor = Joint3DComponent::MotorMode::Velocity;
+            joint.MotorTarget = speed;
+        }
+        scene->OnRuntimeStart();
+        for (int i = 0; i < static_cast<int>(kRate * seconds); ++i)
+            scene->StepSimulation();
+        *baseOut = base;
+        return scene;
+    };
+    {
+        Entity base;
+        Ref<Scene> scene = drive(5.0f, 5.0f, 2.0f, &base);
+        const glm::vec3 at = WorldPositionOf(scene, base);
+        std::cout << "  driven to (" << at.x << ", " << at.y << ", " << at.z << "), yaw " << YawOf(base) << "\n";
+        CHECK(at.x > 0.6f && std::abs(at.z) < 0.05f && std::abs(at.y - 0.15f) < 0.02f && std::abs(YawOf(base)) < 0.05f,
+              "both wheels forward at 5 rad/s drive it about 1 m along +X, straight and level");
+        scene->OnRuntimeStop();
+    }
+    {
+        Entity base;
+        Ref<Scene> scene = drive(-5.0f, 5.0f, 0.5f, &base);
+        const glm::vec3 at = WorldPositionOf(scene, base);
+        const float spin = scene->GetPhysicsSystem3D().GetBodyInterface()->GetAngularVelocity(BodyOf(base)).GetY();
+        std::cout << "  turned to yaw " << YawOf(base) << " at " << spin << " rad/s, centre moved "
+                  << glm::length(glm::vec2(at.x, at.z)) << " m\n";
+        CHECK(YawOf(base) > 0.5f && spin > 1.0f && glm::length(glm::vec2(at.x, at.z)) < 0.1f,
+              "left back, right forward turns it on the spot, counter-clockwise about +Y");
+        scene->OnRuntimeStop();
+    }
+
+    // Rotations at and near 90 degrees of pitch in the engine's Euler angles, where yawed URDF frames land
+    // (a camera's optical frame): the link and its collider keep them to well under a tenth of a degree.
+    {
+        const auto rpy = [](double roll, double pitch, double yaw)
+        {
+            return glm::angleAxis(yaw, glm::dvec3(0.0, 0.0, 1.0)) * glm::angleAxis(pitch, glm::dvec3(0.0, 1.0, 0.0)) *
+                   glm::angleAxis(roll, glm::dvec3(1.0, 0.0, 0.0));
+        };
+        const std::filesystem::path frames = WriteUrdf("frames.urdf", R"(<robot name="frames">
+  <link name="base">
+    <inertial><mass value="1"/><inertia ixx="0.01" iyy="0.01" izz="0.01"/></inertial>
+    <collision><origin rpy="1.5708 0 1.5708"/><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
+  </link>
+  <link name="optical"/>
+  <joint name="o" type="fixed"><parent link="base"/><child link="optical"/><origin rpy="1.5708 0 1.5708"/></joint>
+  <link name="near"/>
+  <joint name="n" type="fixed"><parent link="base"/><child link="near"/><origin rpy="1.598 0 -1.5708"/></joint>
+</robot>
+)");
+        auto scene = CreateRef<Scene>();
+        std::string error;
+        Entity root = Physics::ImportUrdf(*scene, frames, {}, error);
+        Entity base = root ? ChildNamed(scene, root, "base") : Entity{};
+        Entity optical = base ? ChildNamed(scene, base, "optical") : Entity{};
+        Entity close = base ? ChildNamed(scene, base, "near") : Entity{};
+        if (!optical || !close)
+        {
+            CHECK(false, "the frames import, riding on the base: " + error);
+            return;
+        }
+        const glm::dquat optical90 = Physics::ZUpToEngine(rpy(1.5708, 0.0, 1.5708));
+        const double opticalOff = DegreesOff(optical.GetComponent<TransformComponent>().Rotation, optical90);
+        const double nearOff = DegreesOff(close.GetComponent<TransformComponent>().Rotation,
+                                          Physics::ZUpToEngine(rpy(1.598, 0.0, -1.5708)));
+        const double colliderOff = DegreesOff(base.GetComponent<BoxCollider3DComponent>().Rotation, optical90);
+        std::cout << "  off by " << opticalOff << ", " << nearOff << " and " << colliderOff << " degrees\n";
+        CHECK(opticalOff < 0.1 && nearOff < 0.1 && colliderOff < 0.1,
+              "rpy 1.5708 0 1.5708 and 1.598 0 -1.5708 come out within 0.1 degrees, links and colliders");
+    }
+
+    // An arm bolted to the world: a "world" link fixes the base whatever the options say.
+    const std::filesystem::path arm = WriteUrdf("arm.urdf", R"(<robot name="arm">
+  <link name="world"/>
+  <link name="base"><collision><geometry><cylinder radius="0.1" length="0.1"/></geometry></collision></link>
+  <joint name="mount" type="fixed"><parent link="world"/><child link="base"/><origin xyz="0 0 0.05"/></joint>
+  <link name="upper">
+    <inertial><origin xyz="0.25 0 0"/><mass value="1"/><inertia ixx="0.0005" iyy="0.021" izz="0.021"/></inertial>
+    <collision><origin xyz="0.25 0 0"/><geometry><box size="0.5 0.05 0.05"/></geometry></collision>
+  </link>
+  <joint name="shoulder" type="revolute">
+    <parent link="base"/><child link="upper"/>
+    <origin xyz="0 0 0.1"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-4" upper="1.2" effort="20" velocity="2"/>
+    <dynamics friction="0.1" damping="0.5"/>
+  </joint>
+  <link name="finger"><inertial><mass value="0.05"/><inertia ixx="1e-5" iyy="1e-5" izz="1e-5"/></inertial></link>
+  <joint name="grip" type="prismatic">
+    <parent link="upper"/><child link="finger"/>
+    <origin xyz="0.5 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="0.01" upper="0.04" effort="10" velocity="0.1"/>
+  </joint>
+</robot>
+)");
+    {
+        auto scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().TickRate = kRate;
+        std::string error;
+        Entity root = Physics::ImportUrdf(*scene, arm, {}, error);
+        CHECK(root, "the arm imports: " + error);
+        if (!root)
+            return;
+        Entity world = ChildNamed(scene, root, "world");
+        Entity base = ChildNamed(scene, root, "base");
+        Entity upper = ChildNamed(scene, root, "upper");
+        Entity finger = ChildNamed(scene, root, "finger");
+        if (!world || !base || !upper || !finger)
+        {
+            CHECK(false, "every link of the arm is an entity");
+            return;
+        }
+        CHECK(!world.HasComponent<RigidBody3DComponent>() &&
+                  base.GetComponent<RigidBody3DComponent>().Type == RigidBody3DComponent::BodyType::Static &&
+                  !base.HasComponent<Joint3DComponent>(),
+              "the world link is only a frame and the massless base bolted to it is static");
+        auto& shoulder = upper.GetComponent<Joint3DComponent>();
+        CHECK(shoulder.Type == Joint3DComponent::JointType::Hinge && shoulder.LimitsEnabled &&
+                  std::abs(shoulder.LimitMin + glm::pi<float>()) < 1e-6f &&
+                  std::abs(shoulder.LimitMax - 1.2f) < 1e-6f && shoulder.ConnectedEntity == base.GetUUID() &&
+                  Near(shoulder.Axis, {0.0f, 1.0f, 0.0f}) && shoulder.MotorMaxForce == 20.0f &&
+                  std::abs(shoulder.Friction - 0.1f) < 1e-6f,
+              "a revolute joint is a limited hinge, its lower limit clamped to -pi");
+        const auto& grip = finger.GetComponent<Joint3DComponent>();
+        CHECK(grip.Type == Joint3DComponent::JointType::Slider && grip.LimitMin == 0.0f &&
+                  std::abs(grip.LimitMax - 0.04f) < 1e-6f && grip.ConnectedEntity == upper.GetUUID(),
+              "a prismatic joint is a slider whose limits hold the start pose");
+        CHECK(finger.GetComponent<RigidBody3DComponent>().IsSensor && finger.HasComponent<SphereCollider3DComponent>(),
+              "a link with mass and no collision gets a sensor shape to carry it");
+
+        shoulder.Motor = Joint3DComponent::MotorMode::Position;
+        shoulder.MotorTarget = 0.8f;
+        scene->OnRuntimeStart();
+        for (int i = 0; i < static_cast<int>(kRate * 3.0f); ++i)
+            scene->StepSimulation();
+        const float angle = upper.GetComponent<Joint3DComponent>().RuntimePosition;
+        std::cout << "  shoulder at " << angle << " rad, arm yaw " << YawOf(upper) << " rad\n";
+        CHECK(std::abs(angle - 0.8f) < 0.02f && std::abs(YawOf(upper) - 0.8f) < 0.02f,
+              "a position motor turns the shoulder to 0.8 rad: the encoder and the arm agree, about +Y");
+        CHECK(std::abs(upper.GetComponent<TransformComponent>().Translation.y - 0.15f) < 0.01f,
+              "the bolted base holds the arm up against gravity");
+        scene->OnRuntimeStop();
+    }
+
+    // Malformed input is refused with the file, the line and the reason, and adds nothing.
+    struct Bad
+    {
+        const char* what;
+        std::string text;
+        std::string error;
+    };
+    const std::string link = R"(<link name="a"/><link name="b"/>)";
+    const Bad bad[] = {
+        {"a joint with no parent",
+         "<robot name='r'>" + link + "<joint name='j' type='fixed'><child link='b'/></joint></robot>",
+         "bad.urdf: line 1: joint 'j' has no <parent link=\"...\">"},
+        {"a joint naming a missing link",
+         "<robot name='r'>" + link +
+             "<joint name='j' type='fixed'>\n<parent link='a'/>\n<child link='ghost'/></joint></robot>",
+         "bad.urdf: line 3: joint 'j' names link 'ghost', which does not exist"},
+        {"two roots", "<robot name='r'>" + link + "</robot>", "two roots, links 'a' and 'b'"},
+        {"a cycle with no root",
+         "<robot name='r'>" + link +
+             "<joint name='j' type='fixed'><parent link='a'/><child link='b'/></joint>"
+             "<joint name='k' type='fixed'><parent link='b'/><child link='a'/></joint></robot>",
+         "the joints form a cycle"},
+        {"a cycle beside the root",
+         "<robot name='r'><link name='root'/>" + link +
+             "<joint name='j' type='fixed'><parent link='a'/><child link='b'/></joint>"
+             "<joint name='k' type='fixed'><parent link='b'/><child link='a'/></joint></robot>",
+         "the joints form a cycle through link"},
+        {"a link with two parents",
+         "<robot name='r'><link name='c'/>" + link +
+             "<joint name='j' type='fixed'><parent link='a'/><child link='c'/></joint>"
+             "<joint name='k' type='fixed'><parent link='b'/><child link='c'/></joint></robot>",
+         "link 'c' is the child of two joints, 'j' and 'k'"},
+        {"a non-numeric attribute",
+         "<robot name='r'>\n<link name='a'><inertial><origin xyz='0 zero 0'/></inertial></link></robot>",
+         "bad.urdf: line 2: <origin> xyz=\"0 zero 0\" is not 3 numbers"},
+        {"a revolute joint without limits",
+         "<robot name='r'>" + link +
+             "<joint name='j' type='revolute'><parent link='a'/><child link='b'/></joint></robot>",
+         "joint 'j' needs a <limit>"},
+        {"broken XML", "<robot name='r'>\n<link name='a'>\n</robot>", "bad.urdf: line 3: </robot> closes <link>"},
+        {"not a robot", "<sdf/>", "the root element is <sdf>, not <robot>"},
+    };
+    for (const Bad& b : bad)
+    {
+        auto scene = CreateRef<Scene>();
+        std::string error;
+        const Entity root = Physics::ImportUrdf(*scene, WriteUrdf("bad.urdf", b.text), options, error);
+        const bool refused = !root && error.find(b.error) != std::string::npos && scene->GetRootEntities().empty();
+        if (!refused)
+            std::cout << "  error was: " << error << "\n";
+        CHECK(refused, std::string("refused: ") + b.what);
+    }
+    std::string error;
+    auto scene = CreateRef<Scene>();
+    CHECK(!Physics::ImportUrdf(*scene, UrdfDir() / "missing.urdf", options, error) && !error.empty(),
+          "a missing file is an error");
+    std::filesystem::remove_all(UrdfDir());
+}
+
 int main()
 {
     Scene::GetEditorOverlays().LightIcons = false; // no texture loading in headless tests
@@ -1725,6 +2167,7 @@ int main()
     TestSimulationClock();
     TestFixedStepDeterminism();
     TestContactEvents();
+    TestUrdfImport();
 
     Physics::PhysicsSystem3D::Shutdown();
 

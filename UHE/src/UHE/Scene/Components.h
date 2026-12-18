@@ -641,9 +641,14 @@ struct UHE_API Joint3DComponent
     Joint3DComponent(const Joint3DComponent&) = default;
 };
 
+// A collider's Offset and Rotation place it in its entity's space; Rotation is
+// Euler radians like TransformComponent's and turns the shape about its own centre.
+// It assumes a uniform entity scale: the scale stretches the shape along the
+// shape's own axes, which a Rotation has turned away from the entity's.
 struct UHE_API BoxCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     glm::vec3 HalfExtent{0.5f, 0.5f, 0.5f};
 
     float Friction = 0.2f;
@@ -656,6 +661,7 @@ struct UHE_API BoxCollider3DComponent
 struct UHE_API SphereCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     float Radius = 0.5f;
 
     float Friction = 0.2f;
@@ -668,6 +674,7 @@ struct UHE_API SphereCollider3DComponent
 struct UHE_API CapsuleCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     float Radius = 0.5f;
     float HalfHeight = 1.0f; // Total height is 2 * (Radius + HalfHeight)
 
@@ -682,6 +689,7 @@ struct UHE_API CapsuleCollider3DComponent
 struct UHE_API CylinderCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     float Radius = 0.5f;
     float HalfHeight = 0.5f;
 

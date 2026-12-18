@@ -11,9 +11,8 @@ set(SCENE_SRC_DIR ${CMAKE_SOURCE_DIR}/UHE/src/UHE)
 
 add_executable(scripting_test
     main.cpp
-    stubs.cpp
-    # The scene harness's renderer/font/texture stubs: ScriptEngine only needs
-    # the scene, and the scene needs a renderer that is not there.
+    # The scene harness's renderer/font/texture/model stubs: ScriptEngine only
+    # needs the scene, and the scene needs a renderer that is not there.
     ${CMAKE_SOURCE_DIR}/tests/scene/stubs.cpp
     # Reuses the rendergraph log stub (UHE::Log statics without ImGui).
     ${CMAKE_SOURCE_DIR}/tests/rendergraph/log_stub.cpp

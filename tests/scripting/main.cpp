@@ -1120,6 +1120,7 @@ end
             rb.Inertia = {0.5f, 2.0f, 0.75f};
             auto& cylinder = wheel.AddComponent<CylinderCollider3DComponent>();
             cylinder.Offset = {0.0f, 0.125f, 0.0f};
+            cylinder.Rotation = {1.5708f, 0.0f, -0.25f};
             cylinder.Radius = 0.3f;
             cylinder.HalfHeight = 0.05f;
             cylinder.Friction = 0.9f;
@@ -1141,7 +1142,8 @@ end
             const auto& cylinder = registry.get<CylinderCollider3DComponent>(handle);
             wheelMatches = rb.CenterOfMassOffset == glm::vec3(0.1f, -0.25f, 0.5f) && rb.OverrideInertia &&
                            rb.Inertia == glm::vec3(0.5f, 2.0f, 0.75f) &&
-                           cylinder.Offset == glm::vec3(0.0f, 0.125f, 0.0f) && cylinder.Radius == 0.3f &&
+                           cylinder.Offset == glm::vec3(0.0f, 0.125f, 0.0f) &&
+                           cylinder.Rotation == glm::vec3(1.5708f, 0.0f, -0.25f) && cylinder.Radius == 0.3f &&
                            cylinder.HalfHeight == 0.05f && cylinder.Friction == 0.9f && cylinder.Restitution == 0.25f;
         }
         check(wheelMatches, "the cylinder and the mass properties come back as saved");
@@ -1193,8 +1195,8 @@ Entities:
         const auto* oldCylinder = old ? old.TryGetComponent<CylinderCollider3DComponent>() : nullptr;
         check(oldCylinder != nullptr && oldCylinder->Radius == cylinderDefaults.Radius &&
                   oldCylinder->HalfHeight == cylinderDefaults.HalfHeight &&
-                  oldCylinder->Friction == cylinderDefaults.Friction,
-              "a cylinder with a negative radius and no height loads with the default size");
+                  oldCylinder->Friction == cylinderDefaults.Friction && oldCylinder->Rotation == glm::vec3(0.0f),
+              "a cylinder with a negative radius and no height loads with the default size, unrotated");
         const auto* oldMesh = old ? old.TryGetComponent<MeshCollider3DComponent>() : nullptr;
         check(oldMesh != nullptr && oldMesh->Convex == meshDefaults.Convex &&
                   oldMesh->Friction == meshDefaults.Friction,

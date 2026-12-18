@@ -1561,16 +1561,18 @@ int main()
     section("starter shapes load with outward normals");
     {
         // What a new project's scene is built from: a ground plane and a cube,
-        // with normals (the engine's own cube.gltf has none and draws black).
+        // with normals (the engine's own cube.gltf has none and draws black);
+        // an imported robot's visuals add the sphere and the cylinder.
         struct Case
         {
             const char* file;
             UHE::PrimitiveShape shape;
-            std::size_t vertices;
-            std::size_t indices;
+            bool flat; ///< every face has its own vertices, carrying its normal
         };
-        for (const Case& c : {Case{"starter_plane.gltf", UHE::PrimitiveShape::Plane, 4, 6},
-                              Case{"starter_cube.gltf", UHE::PrimitiveShape::Cube, 24, 36}})
+        for (const Case& c : {Case{"starter_plane.gltf", UHE::PrimitiveShape::Plane, true},
+                              Case{"starter_cube.gltf", UHE::PrimitiveShape::Cube, true},
+                              Case{"starter_sphere.gltf", UHE::PrimitiveShape::Sphere, false},
+                              Case{"starter_cylinder.gltf", UHE::PrimitiveShape::Cylinder, false}})
         {
             std::string error;
             const fs::path path = dir.path() / c.file;
@@ -1582,8 +1584,24 @@ int main()
                 continue;
             }
             const auto& prim = model.GetGeometry()[0].primitive[0];
-            check(prim.indices.size() == c.indices, "every triangle is there");
-            check(prim.vertices.size() == c.vertices, "one vertex per face corner");
+            check(!prim.indices.empty() && prim.indices.size() % 3 == 0, "the indices are whole triangles");
+            bool frontFacing = true;
+            bool flatNormals = true;
+            for (std::size_t i = 0; i + 2 < prim.indices.size(); i += 3)
+            {
+                const auto& v0 = prim.vertices[prim.indices[i]];
+                const auto& v1 = prim.vertices[prim.indices[i + 1]];
+                const auto& v2 = prim.vertices[prim.indices[i + 2]];
+                // Counter-clockwise seen from where the normals point: glTF's front face.
+                const glm::vec3 face = glm::cross(v1.position - v0.position, v2.position - v0.position);
+                frontFacing &= glm::dot(face, v0.normal + v1.normal + v2.normal) > 0.0f;
+                const glm::vec3 faceNormal = glm::normalize(face);
+                flatNormals &=
+                    closeTo(v0.normal, faceNormal) && closeTo(v1.normal, faceNormal) && closeTo(v2.normal, faceNormal);
+            }
+            check(frontFacing, "every triangle winds counter-clockwise seen from its normals");
+            if (c.flat)
+                check(flatNormals, "each face corner carries its face's normal");
             bool outward = true;
             for (const auto& v : prim.vertices)
             {

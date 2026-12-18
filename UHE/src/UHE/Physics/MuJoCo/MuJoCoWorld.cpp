@@ -4,6 +4,7 @@
 #include <cstring>
 #include <mujoco/mujoco.h>
 #include <vector>
+#include "UHE/Physics/ZUp.h"
 
 namespace UHE::Physics
 {
@@ -163,15 +164,12 @@ u64 MuJoCoWorld::GetStateHash() const
 
 glm::vec3 MuJoCoWorld::ToEngine(const double* xyz)
 {
-    return {static_cast<float>(xyz[0]), static_cast<float>(xyz[2]), static_cast<float>(-xyz[1])};
+    return glm::vec3(ZUpToEngine(glm::dvec3(xyz[0], xyz[1], xyz[2])));
 }
 
 glm::quat MuJoCoWorld::ToEngineRotation(const double* wxyz)
 {
-    // The change of axes is a rotation, so a quaternion's axis turns like a
-    // vector and its angle stays: (w, x, y, z) -> (w, x, z, -y).
-    return {static_cast<float>(wxyz[0]), static_cast<float>(wxyz[1]), static_cast<float>(wxyz[3]),
-            static_cast<float>(-wxyz[2])};
+    return glm::quat(ZUpToEngine(glm::dquat(wxyz[0], wxyz[1], wxyz[2], wxyz[3])));
 }
 
 } // namespace UHE::Physics

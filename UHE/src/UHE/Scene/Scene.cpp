@@ -386,39 +386,13 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
             dst.Inertia = src.Inertia;
         }
 
-        // Copy BoxCollider3DComponent
         if (srcRegistry.all_of<BoxCollider3DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<BoxCollider3DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<BoxCollider3DComponent>();
-            dst.Offset = src.Offset;
-            dst.HalfExtent = src.HalfExtent;
-            dst.Friction = src.Friction;
-            dst.Restitution = src.Restitution;
-        }
-
-        // Copy SphereCollider3DComponent
+            newEntity.AddComponent<BoxCollider3DComponent>() = srcRegistry.get<BoxCollider3DComponent>(srcEntity);
         if (srcRegistry.all_of<SphereCollider3DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<SphereCollider3DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<SphereCollider3DComponent>();
-            dst.Offset = src.Offset;
-            dst.Radius = src.Radius;
-            dst.Friction = src.Friction;
-            dst.Restitution = src.Restitution;
-        }
-
-        // Copy CapsuleCollider3DComponent
+            newEntity.AddComponent<SphereCollider3DComponent>() = srcRegistry.get<SphereCollider3DComponent>(srcEntity);
         if (srcRegistry.all_of<CapsuleCollider3DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<CapsuleCollider3DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<CapsuleCollider3DComponent>();
-            dst.Offset = src.Offset;
-            dst.Radius = src.Radius;
-            dst.HalfHeight = src.HalfHeight;
-            dst.Friction = src.Friction;
-            dst.Restitution = src.Restitution;
-        }
+            newEntity.AddComponent<CapsuleCollider3DComponent>() =
+                srcRegistry.get<CapsuleCollider3DComponent>(srcEntity);
         if (srcRegistry.all_of<CylinderCollider3DComponent>(srcEntity))
             newEntity.AddComponent<CylinderCollider3DComponent>() =
                 srcRegistry.get<CylinderCollider3DComponent>(srcEntity);
@@ -2160,6 +2134,7 @@ void Scene::OnRuntimeStart()
         const bool dynamic = rb3d.Type == RigidBody3DComponent::BodyType::Dynamic;
         JPH::ShapeRefC shape = nullptr;
         glm::vec3 offset(0.0f);
+        glm::vec3 rotation(0.0f);
         float friction = 0.2f;
         float restitution = 0.0f;
 
@@ -2170,6 +2145,7 @@ void Scene::OnRuntimeStart()
             glm::vec3 scaleExtents = bc.HalfExtent * transform.Scale;
             shape = new JPH::BoxShape(JPH::Vec3(scaleExtents.x, scaleExtents.y, scaleExtents.z));
             offset = bc.Offset;
+            rotation = bc.Rotation;
             friction = bc.Friction;
             restitution = bc.Restitution;
         }
@@ -2179,6 +2155,7 @@ void Scene::OnRuntimeStart()
             float maxScale = std::max(std::max(transform.Scale.x, transform.Scale.y), transform.Scale.z);
             shape = new JPH::SphereShape(sc.Radius * maxScale);
             offset = sc.Offset;
+            rotation = sc.Rotation;
             friction = sc.Friction;
             restitution = sc.Restitution;
         }
@@ -2188,6 +2165,7 @@ void Scene::OnRuntimeStart()
             float maxScale = std::max(transform.Scale.x, transform.Scale.z);
             shape = new JPH::CapsuleShape(cc.HalfHeight * transform.Scale.y, cc.Radius * maxScale);
             offset = cc.Offset;
+            rotation = cc.Rotation;
             friction = cc.Friction;
             restitution = cc.Restitution;
         }
@@ -2202,6 +2180,7 @@ void Scene::OnRuntimeStart()
             shape = CreateShape(JPH::CylinderShapeSettings(halfHeight, radius, convexRadius),
                                 m_registry.get<TagComponent>(entity).Tag);
             offset = cc.Offset;
+            rotation = cc.Rotation;
             friction = cc.Friction;
             restitution = cc.Restitution;
         }
@@ -2227,10 +2206,17 @@ void Scene::OnRuntimeStart()
         if (shape)
         {
             // The offset is in the entity's space, so it scales with the entity like the shape does.
-            if (offset != glm::vec3(0.0f))
+            if (offset != glm::vec3(0.0f) || rotation != glm::vec3(0.0f))
             {
+                const glm::vec3& scale = transform.Scale;
+                if (rotation != glm::vec3(0.0f) && (scale.x != scale.y || scale.y != scale.z))
+                    UHE_CORE_WARN("Physics: '{0}' has a rotated collider and a non-uniform scale; the scale "
+                                  "stretches the collider along its own axes, not the entity's",
+                                  m_registry.get<TagComponent>(entity).Tag);
                 const glm::vec3 at = offset * transform.Scale;
-                shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z), JPH::Quat::sIdentity(), shape);
+                const glm::quat turn(rotation);
+                shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z),
+                                                        JPH::Quat(turn.x, turn.y, turn.z, turn.w), shape);
             }
             if (dynamic && rb3d.CenterOfMassOffset != glm::vec3(0.0f))
             {

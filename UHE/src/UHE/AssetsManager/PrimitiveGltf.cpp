@@ -1,8 +1,10 @@
 #include "uhepch.h"
 #include "UHE/AssetsManager/PrimitiveGltf.h"
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <numbers>
 #include <sstream>
 #include <vector>
 
@@ -36,13 +38,109 @@ void AddQuad(std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indices,
         indices.push_back(static_cast<std::uint16_t>(base + i));
 }
 
+constexpr int kSegments = 32; ///< around a sphere or cylinder
+constexpr int kRings = 16;    ///< pole to pole on a sphere
+constexpr float kPi = std::numbers::pi_v<float>;
+
+void AddTriangle(std::vector<std::uint16_t>& indices, int a, int b, int c)
+{
+    for (const int i : {a, b, c})
+        indices.push_back(static_cast<std::uint16_t>(i));
+}
+
+/// Rings from the top (+Y) down, each with a seam vertex twice so the UVs wrap. A pole has one
+/// vertex per segment, in the middle of it, since each segment meets the pole in one triangle.
+void BuildSphere(std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indices)
+{
+    for (int ring = 0; ring <= kRings; ++ring)
+    {
+        const bool pole = ring == 0 || ring == kRings;
+        const float theta = kPi * static_cast<float>(ring) / kRings;
+        for (int segment = 0; segment < (pole ? kSegments : kSegments + 1); ++segment)
+        {
+            const float u = (static_cast<float>(segment) + (pole ? 0.5f : 0.0f)) / kSegments;
+            const float phi = 2.0f * kPi * u;
+            const std::array<float, 3> normal = {std::sin(theta) * std::cos(phi), std::cos(theta),
+                                                 std::sin(theta) * std::sin(phi)};
+            vertices.push_back({{0.5f * normal[0], 0.5f * normal[1], 0.5f * normal[2]},
+                                normal,
+                                {u, static_cast<float>(ring) / kRings}});
+        }
+    }
+    const auto at = [](int ring, int segment)
+    { return ring == 0 ? segment : kSegments + (ring - 1) * (kSegments + 1) + segment; };
+    for (int ring = 0; ring < kRings; ++ring)
+        for (int segment = 0; segment < kSegments; ++segment)
+        {
+            if (ring == 0)
+            {
+                AddTriangle(indices, at(0, segment), at(1, segment + 1), at(1, segment));
+                continue;
+            }
+            AddTriangle(indices, at(ring, segment), at(ring, segment + 1), at(ring + 1, segment));
+            if (ring != kRings - 1)
+                AddTriangle(indices, at(ring, segment + 1), at(ring + 1, segment + 1), at(ring + 1, segment));
+        }
+}
+
+/// The side with a seam like the sphere's, then a fan for each cap: the caps need normals of their own.
+void BuildCylinder(std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indices)
+{
+    for (const float y : {0.5f, -0.5f})
+        for (int segment = 0; segment <= kSegments; ++segment)
+        {
+            const float phi = 2.0f * kPi * static_cast<float>(segment) / kSegments;
+            const float x = std::cos(phi);
+            const float z = std::sin(phi);
+            vertices.push_back(
+                {{0.5f * x, y, 0.5f * z}, {x, 0, z}, {static_cast<float>(segment) / kSegments, 0.5f - y}});
+        }
+    for (int segment = 0; segment < kSegments; ++segment)
+    {
+        const int top = segment;
+        const int bottom = kSegments + 1 + segment;
+        AddTriangle(indices, top, top + 1, bottom);
+        AddTriangle(indices, top + 1, bottom + 1, bottom);
+    }
+    for (const float y : {0.5f, -0.5f})
+    {
+        const int centre = static_cast<int>(vertices.size());
+        vertices.push_back({{0, y, 0}, {0, 2.0f * y, 0}, {0.5f, 0.5f}});
+        for (int segment = 0; segment < kSegments; ++segment)
+        {
+            const float phi = 2.0f * kPi * static_cast<float>(segment) / kSegments;
+            const float x = std::cos(phi);
+            const float z = std::sin(phi);
+            vertices.push_back({{0.5f * x, y, 0.5f * z}, {0, 2.0f * y, 0}, {0.5f + 0.5f * x, 0.5f + 0.5f * z}});
+        }
+        for (int segment = 0; segment < kSegments; ++segment)
+        {
+            const int rim = centre + 1 + segment;
+            const int next = centre + 1 + (segment + 1) % kSegments;
+            if (y > 0.0f)
+                AddTriangle(indices, centre, next, rim);
+            else
+                AddTriangle(indices, centre, rim, next);
+        }
+    }
+}
+
 void BuildShape(PrimitiveShape shape, std::vector<Vertex>& vertices, std::vector<std::uint16_t>& indices)
 {
     // u x v = normal for every face, so each quad faces outwards.
-    if (shape == PrimitiveShape::Plane)
+    switch (shape)
     {
-        AddQuad(vertices, indices, {0, 0, 0}, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 1, 0});
-        return;
+        case PrimitiveShape::Plane:
+            AddQuad(vertices, indices, {0, 0, 0}, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 1, 0});
+            return;
+        case PrimitiveShape::Sphere:
+            BuildSphere(vertices, indices);
+            return;
+        case PrimitiveShape::Cylinder:
+            BuildCylinder(vertices, indices);
+            return;
+        case PrimitiveShape::Cube:
+            break;
     }
     AddQuad(vertices, indices, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 0.5f, 0}, {1, 0, 0});
     AddQuad(vertices, indices, {-0.5f, 0, 0}, {0, 0, 0.5f}, {0, 0.5f, 0}, {-1, 0, 0});

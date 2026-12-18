@@ -73,3 +73,15 @@ target_include_directories(fuzz_websocket PRIVATE
 target_compile_definitions(fuzz_websocket PRIVATE UHE_PLATFORM_LINUX)
 target_compile_options(fuzz_websocket PRIVATE -fsanitize=fuzzer)
 target_link_options(fuzz_websocket PRIVATE -fsanitize=fuzzer)
+
+# The XML reader under the URDF importer is one unit with uhepch.h's include set.
+add_executable(fuzz_xml fuzz_xml.cpp ${FUZZ_SRC}/Core/Xml.cpp)
+target_include_directories(fuzz_xml PRIVATE
+    ${CMAKE_SOURCE_DIR}/UHE/src
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/spdlog/include
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/glm
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/tracy/public
+)
+target_compile_definitions(fuzz_xml PRIVATE UHE_PLATFORM_LINUX)
+target_compile_options(fuzz_xml PRIVATE -fsanitize=fuzzer)
+target_link_options(fuzz_xml PRIVATE -fsanitize=fuzzer)

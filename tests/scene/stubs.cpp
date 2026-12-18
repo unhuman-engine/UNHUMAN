@@ -158,6 +158,12 @@ bool Model::LoadFromPrimitives(const std::string& name, std::vector<Primitive> p
     m_LoadedMeshes.push_back(std::move(mesh));
     return true;
 }
+// The URDF importer loads the visuals it writes, and SceneSerializer (tests/scripting)
+// a model a scene declares. Neither harness looks at the result: tests/gltf loads models.
+bool Model::loadModel(const std::filesystem::path&, const ModelLoadOptions&)
+{
+    return false;
+}
 Model::~Model()
 {
     // Real dtor destroys GPU buffers via the device; headless tests never
