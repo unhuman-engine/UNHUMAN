@@ -50,8 +50,10 @@ Deviations from the design below, all deliberate:
   is itself; the shared globals and plain library tables behind it are
   read-only proxies, `rawset` is removed and the string and entity metatables
   are hidden, so one script cannot patch what another sees.
-- **`GetID` returns a string.** An entity id is a random 64-bit UUID and a Lua
-  integer is signed, so half of them cannot be represented as a number.
+- **`GetID` returns a string.** An entity id is a 64-bit UUID and a Lua
+  integer is signed, so half of them cannot be represented as a number. An
+  entity a script spawns gets one derived from the scene's seed, so a run that
+  spawns gives its entities the same ids every time.
 
 A working example ships with the editor's assets
 (`UHE_EDITOR/assets/scripts/orbit.lua`): attach it to an entity with the inspector

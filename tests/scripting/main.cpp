@@ -10,8 +10,9 @@
 // destroy), a controller loop that converges on a target, an error being logged
 // and disabling one instance without touching the frame, a missing file, hot
 // reload restarting an instance, `Enabled = false` pausing one, the script
-// surviving a scene save/load round trip, and `math.random` drawing from a
-// seeded stream per instance, so a headless run repeats and resets exactly.
+// surviving a scene save/load round trip, `math.random` drawing from a seeded
+// stream per instance, and spawned entities taking UUIDs derived from the seed,
+// so a headless run repeats and resets exactly.
 
 #include <algorithm>
 #include <cmath>
@@ -780,6 +781,81 @@ end
                 session->Step(120);
                 check(session->GetStateHash() == seven, "every time it is reset");
             }
+        }
+        {
+            // A script spawns an entity on each of its first ticks: the UUIDs
+            // the running scene gives them are part of the state hash.
+            std::ofstream script(project.AssetPath / "Scripts" / "Spawner.lua");
+            script << "function OnCreate(self) self.ticks = 0 end\n"
+                      "function OnUpdate(self, dt)\n"
+                      "    self.ticks = self.ticks + 1\n"
+                      "    if self.ticks <= 3 then Spawn('Spawned'):SetPosition(math.random(), self.ticks, 0) end\n"
+                      "end\n";
+        }
+        const auto writeSpawner = [&project](const std::string& file, u64 takenID)
+        {
+            Ref<Scene> source = CreateRef<Scene>();
+            source->CreateEntity("Spawner").AddComponent<ScriptComponent>().ScriptPath = "Scripts/Spawner.lua";
+            if (takenID != 0)
+                source->CreateEntity("Taken").GetComponent<IDComponent>().ID = takenID;
+            SceneSerializer(source).Serialize((project.AssetPath / "Scenes" / file).string());
+        };
+        writeSpawner("Spawn.unhuman", 0);
+        const auto spawnedIDs = [](Scene& scene)
+        {
+            // In spawn order, which the registry does not keep: the n-th one stands at y = n.
+            std::vector<std::pair<float, u64>> spawned;
+            auto view = scene.GetRegistry().view<IDComponent, TagComponent, TransformComponent>();
+            for (auto handle : view)
+                if (view.get<TagComponent>(handle).Tag == "Spawned")
+                    spawned.emplace_back(view.get<TransformComponent>(handle).Translation.y,
+                                         view.get<IDComponent>(handle).ID);
+            std::ranges::sort(spawned);
+            std::vector<u64> ids;
+            for (const auto& [y, id] : spawned)
+                ids.push_back(id);
+            return ids;
+        };
+        struct SpawnRun
+        {
+            u64 Hash = 0;
+            std::vector<u64> IDs;
+        };
+        const auto spawnRun = [&](const std::filesystem::path& scene, u64 seed)
+        {
+            SpawnRun run;
+            std::unique_ptr<SimSession> session = SimSession::Open(project, scene, error, seed);
+            if (session)
+            {
+                session->Step(10);
+                run.Hash = session->GetStateHash();
+                run.IDs = spawnedIDs(session->GetScene());
+            }
+            return run;
+        };
+        const std::filesystem::path spawn = "Assets/Scenes/Spawn.unhuman";
+        const SpawnRun five = spawnRun(spawn, 5);
+        const SpawnRun again = spawnRun(spawn, 5);
+        check(five.IDs.size() == 3 && again.IDs == five.IDs, "two loads with the same seed spawn the same UUIDs");
+        check(five.Hash != 0 && again.Hash == five.Hash, "and end with the same state hash");
+        check(spawnRun(spawn, 6).IDs != five.IDs, "another seed spawns other UUIDs");
+        {
+            std::unique_ptr<SimSession> session = SimSession::Open(project, spawn, error, 5);
+            if (session)
+            {
+                session->Step(10);
+                session->Reset(5);
+                session->Step(10);
+                check(spawnedIDs(session->GetScene()) == five.IDs && session->GetStateHash() == five.Hash,
+                      "a reset replays the same UUIDs");
+            }
+        }
+        if (five.IDs.size() == 3)
+        {
+            writeSpawner("SpawnTaken.unhuman", five.IDs[0]);
+            const SpawnRun taken = spawnRun("Assets/Scenes/SpawnTaken.unhuman", 5);
+            check(taken.IDs.size() == 3 && taken.IDs[0] == five.IDs[1] && taken.IDs[1] == five.IDs[2],
+                  "a derived UUID a loaded entity already has is skipped");
         }
         error.clear();
         check(SimSession::Open(project, "Assets/Scenes/Missing.unhuman", error) == nullptr &&

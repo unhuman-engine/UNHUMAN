@@ -2,6 +2,7 @@
 #include "ScriptEngine.h"
 #include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Core/Log.h"
+#include "UHE/Core/SplitMix64.h"
 #include "UHE/Core/input.h"
 #include "UHE/Physics/Joints3D.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
@@ -192,15 +193,6 @@ void SeedRandom(RandomStream& stream, u64 seed1, u64 seed2)
     {
         NextRandom(stream);
     }
-}
-
-/// SplitMix64's output function: spreads a seed or a UUID over all 64 bits.
-u64 SplitMix64(u64 value)
-{
-    u64 z = value + 0x9e3779b97f4a7c15ull;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-    return z ^ (z >> 31);
 }
 
 /// `math.random`, with Lua 5.4's arguments, ranges and errors. No object with

@@ -351,6 +351,9 @@ private:
     // via Copy/Deserialize restoring IDs).
     void IndexEntity(Entity entity, u64 uuid);
     void UnindexEntity(u64 uuid);
+    /// The id CreateEntity gives a new entity: random in the editor, derived
+    /// from the seed while running, so a run that spawns repeats in every process.
+    UUID NextEntityUUID();
 
     // Issue #17 hardening: UUID -> entity index so hierarchy lookups are O(1)
     // instead of a full IDComponent scan per call (the old scan ran inside
@@ -364,6 +367,10 @@ private:
     // Issue #49: simulated time, decoupled from the render delta.
     SimulationClock m_SimulationClock;
     u64 m_Seed = 0;
+    // Between OnRuntimeStart and OnRuntimeStop; new entities then take
+    // NextEntityUUID's derived ids, the count of which restarts with every run.
+    bool m_Running = false;
+    u64 m_RuntimeUUIDCount = 0;
     // Local transforms of the entities the simulation moves (2D and 3D bodies
     // that are not static) as they were before the most recent tick; rendering
     // blends from these to the current ones. Refilled every tick into the same

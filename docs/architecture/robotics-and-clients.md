@@ -147,8 +147,12 @@ CI or by hand.
   again: the session keeps the scene as loaded and plays a `Scene::Copy` of it,
   the first run included, so a reset with seed N is bit for bit a fresh `Open`
   with seed N.
-- Entities a script spawns at run time get a fresh random UUID, which
-  `GetStateHash` mixes in: a scene that spawns hashes differently in every process.
+- Entities created while a scene runs (a script's `Spawn`, anything through
+  `Scene::CreateEntity` between `OnRuntimeStart` and `OnRuntimeStop`) take UUIDs
+  derived from the seed and a count that restarts with every run, skipping one a
+  loaded entity already has. `GetStateHash` mixes UUIDs in, so a scene that
+  spawns hashes the same in every process and after every reset; entities the
+  editor creates keep random UUIDs.
 - Determinism is tested, not assumed: a golden run (same seed, same actions, same
   final pose) is part of the test suite from P1 on.
 

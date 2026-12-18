@@ -9,6 +9,7 @@
 #include "ScriptableEntity.h"
 #include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Audio/AudioEngine.h"
+#include "UHE/Core/SplitMix64.h"
 #include "UHE/Core/UUID.h"
 #include "UHE/Physics/Joints3D.h"
 #include "UHE/Renderer/Renderer.h"
@@ -431,7 +432,7 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
 UHE::Entity Scene::CreateEntity(const std::string& name /*= std::string()*/)
 {
     Entity entity = {m_registry.create(), this};
-    entity.AddComponent<IDComponent>();
+    entity.AddComponent<IDComponent>(NextEntityUUID());
     entity.AddComponent<TransformComponent>();
     entity.AddComponent<RelationshipComponent>(); // Issue #17
     auto& tag = entity.AddComponent<TagComponent>();
@@ -440,6 +441,21 @@ UHE::Entity Scene::CreateEntity(const std::string& name /*= std::string()*/)
     IndexEntity(entity, entity.GetUUID());
 
     return entity;
+}
+
+UUID Scene::NextEntityUUID()
+{
+    if (!m_Running)
+        return {};
+    // SplitMix64 is a bijection, so the ids of one run never repeat each other;
+    // only an id an entity loaded with the scene already has (or 0, "no id") is skipped.
+    const u64 base = SplitMix64(m_Seed);
+    u64 id = 0;
+    do
+    {
+        id = SplitMix64(base + m_RuntimeUUIDCount++);
+    } while (id == 0 || m_UUIDIndex.contains(id));
+    return id;
 }
 
 UHE::Entity Scene::CreateChildEntity(Entity parent, const std::string& name /*= std::string()*/)
@@ -1978,6 +1994,8 @@ void Scene::OnRuntimeStart()
 {
     // Issue #49: every play session starts at tick 0 with an empty accumulator.
     m_SimulationClock.Reset();
+    m_Running = true;
+    m_RuntimeUUIDCount = 0;
     m_PreviousTickPose.clear();
     m_InterpolateRender = false;
 
@@ -2356,6 +2374,7 @@ void Scene::CreateTerrainBodies()
 
 void Scene::OnRuntimeStop()
 {
+    m_Running = false;
     m_PreviousTickPose.clear();
     m_InterpolateRender = false;
 
