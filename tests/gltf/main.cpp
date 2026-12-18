@@ -3605,10 +3605,10 @@ int main()
         check(UHE::Cook::EncodeKTX2(ktx2, UHE::Cook::TextureRole::Color, options, kept, error) && kept == ktx2,
               "a KTX2 source is stored unchanged");
         options.MaxSize = 2;
-        std::vector<u8> small;
+        std::vector<u8> shrunk;
         UHE::KTX2Image smallImage;
-        check(UHE::Cook::EncodeKTX2(source, UHE::Cook::TextureRole::Color, options, small, error) &&
-                  UHE::LoadKTX2(small.data(), small.size(), smallImage) && smallImage.width == 2 &&
+        check(UHE::Cook::EncodeKTX2(source, UHE::Cook::TextureRole::Color, options, shrunk, error) &&
+                  UHE::LoadKTX2(shrunk.data(), shrunk.size(), smallImage) && smallImage.width == 2 &&
                   smallImage.height == 2,
               "MaxSize halves an image until it fits (8x8 to 2x2)");
         UHE::Cook::TextureCookOptions mobile;
@@ -3635,7 +3635,7 @@ int main()
                   std::distance(fs::directory_iterator(cachedOptions.CacheDir), fs::directory_iterator()) == 2,
               "other settings are another entry");
         const std::vector<u8> junk = {1, 2, 3, 4};
-        check(!UHE::Cook::EncodeKTX2(junk, UHE::Cook::TextureRole::Color, options, small, error),
+        check(!UHE::Cook::EncodeKTX2(junk, UHE::Cook::TextureRole::Color, options, shrunk, error),
               "bytes that are no image are refused");
     }
 

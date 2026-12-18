@@ -21,5 +21,10 @@
 #include <vector>
 
 #ifdef UHE_PLATFORM_WINDOWS
+    // Its min and max macros break std::min, std::max and every vendored
+    // header that calls them (basisu, for one).
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
     #include <Windows.h>
 #endif // UHE_PLATFORM_WINDOWS

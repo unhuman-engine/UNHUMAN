@@ -290,7 +290,12 @@ here. Follow them; if a rule is wrong, change it here first.
 - **No identifier is called `near` or `far`.** `windows.h` defines both as
   macros: a variable with either name compiled everywhere and broke the
   Windows build, twice. `nearPlane`, `farPlane`, `closeTo`. The same goes for
-  `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`.
+  `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`,
+  and `small`, which `rpcndr.h` defines as `char`: a test variable called
+  `small` failed only on MSVC. `uhepch.h` defines `NOMINMAX` before
+  `<Windows.h>`, and `Log.h`, which every test includes, stays clear of
+  `uhepch.h`: reordering its includes once dragged the whole of `<Windows.h>`
+  in ahead of basisu's `std::max`.
 - **Socket headers stay in `Net/Socket.cpp`, which skips the precompiled
   header.** `uhepch.h` includes `<Windows.h>`, which pulls in the old
   `winsock.h`; a `<winsock2.h>` after it redefines everything in it. Network
