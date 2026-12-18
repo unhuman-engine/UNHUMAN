@@ -4,12 +4,20 @@
  * @brief Builds a URDF robot out of entities that simulate on the Jolt path.
  *
  * One entity per link, named after it, under a root entity named after the
- * robot. A link gets a rigid body with its first box, sphere or cylinder
- * collision as the collider, the mass properties of its `<inertial>`, and a
- * Joint3DComponent for the joint that makes it a child. Box, sphere and
- * cylinder visuals become glTF models on child entities of their link.
- * Meshes, planar joints and anything else Jolt or the components cannot
- * represent are skipped with a warning; malformed input is an error.
+ * robot. A link gets a rigid body with its first collision as the collider,
+ * the mass properties of its `<inertial>`, and a Joint3DComponent for the
+ * joint that makes it a child. Visuals become glTF models on child entities
+ * of their link.
+ *
+ * Meshes are STL (binary or ASCII), Wavefront OBJ or glTF, named by
+ * `package://<package>/<path>` (the package is a folder of that name above
+ * the URDF, or one beside a folder above it, or in ROS_PACKAGE_PATH),
+ * `file://<path>` or a path relative to the URDF, and scaled by their `scale`.
+ * A glTF visual is used as it is; every other mesh is converted, a collision
+ * into a MeshCollider3DComponent's own model, convex on a link that moves.
+ * COLLADA meshes and anything else Jolt or the components cannot represent
+ * are skipped with a warning; malformed input, a mesh file included, is an
+ * error.
  *
  * URDF is Z-up and converted exactly as the MuJoCo backend converts
  * (Physics/ZUp.h), so one robot faces the same way in either backend.
@@ -29,8 +37,8 @@ struct UrdfImportOptions
     /// Welds the root link to the world, as for an arm bolted to a table. A
     /// root link named "world" is the world whatever this says, as in Gazebo.
     bool FixedBase = false;
-    /// Visuals are written to `<VisualFolder>/<robot>/`; empty imports no visuals.
-    std::filesystem::path VisualFolder;
+    /// Visuals and mesh collisions are written to `<ModelFolder>/<robot>/`; empty imports neither.
+    std::filesystem::path ModelFolder;
     /// Model paths are stored relative to this folder (the project's assets) when they lie inside it.
     std::filesystem::path AssetRoot;
 };

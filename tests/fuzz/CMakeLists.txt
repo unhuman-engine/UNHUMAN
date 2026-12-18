@@ -85,3 +85,15 @@ target_include_directories(fuzz_xml PRIVATE
 target_compile_definitions(fuzz_xml PRIVATE UHE_PLATFORM_LINUX)
 target_compile_options(fuzz_xml PRIVATE -fsanitize=fuzzer)
 target_link_options(fuzz_xml PRIVATE -fsanitize=fuzzer)
+
+# The STL and OBJ readers under the URDF importer's meshes, one unit like the XML reader.
+add_executable(fuzz_mesh_file fuzz_mesh_file.cpp ${FUZZ_SRC}/AssetsManager/MeshFile.cpp)
+target_include_directories(fuzz_mesh_file PRIVATE
+    ${CMAKE_SOURCE_DIR}/UHE/src
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/spdlog/include
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/glm
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/tracy/public
+)
+target_compile_definitions(fuzz_mesh_file PRIVATE UHE_PLATFORM_LINUX)
+target_compile_options(fuzz_mesh_file PRIVATE -fsanitize=fuzzer)
+target_link_options(fuzz_mesh_file PRIVATE -fsanitize=fuzzer)

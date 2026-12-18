@@ -10,11 +10,15 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
+#include "UHE/AssetsManager/PrimitiveGltf.h"
+#include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Core/SimulationClock.h"
 #include "UHE/Math/Math.h"
 #include "UHE/Physics/Joints3D.h"
@@ -29,6 +33,11 @@
 #include "UHE/Scene/Terrain.h"
 
 using namespace UHE;
+
+namespace UHE
+{
+extern bool g_StubHasDevice; // tests/scene/stubs.cpp
+}
 
 static int g_failures = 0;
 
@@ -1859,7 +1868,7 @@ static void TestUrdfImport()
     constexpr float kRate = 240.0f;
     Physics::UrdfImportOptions options;
     options.Position = {0.0f, 0.15f, 0.0f}; // wheels and caster on the floor
-    options.VisualFolder = UrdfDir() / "Models";
+    options.ModelFolder = UrdfDir() / "Models";
     options.AssetRoot = UrdfDir();
     const std::filesystem::path diffDrive = WriteUrdf("diffbot.urdf", kDiffDrive);
 
@@ -2172,6 +2181,376 @@ static void TestUrdfImport()
     std::filesystem::remove_all(UrdfDir());
 }
 
+using Triangles = std::vector<std::array<glm::vec3, 3>>;
+
+/// A box from \p low to \p high, each face two triangles wound counter-clockwise seen from outside.
+static Triangles BoxTriangles(const glm::vec3& low, const glm::vec3& high)
+{
+    // Corner i takes high along x, y and z where bits 0, 1 and 2 of i are set.
+    const auto corner = [&](int i)
+    { return glm::vec3(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z); };
+    static constexpr int kFaces[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4},
+                                         {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    Triangles triangles;
+    for (const auto& face : kFaces)
+    {
+        triangles.push_back({corner(face[0]), corner(face[1]), corner(face[2])});
+        triangles.push_back({corner(face[0]), corner(face[2]), corner(face[3])});
+    }
+    return triangles;
+}
+
+static std::string BinaryStl(const Triangles& triangles)
+{
+    // A header starting "solid", as many exporters write: the size, not the header, makes it binary.
+    std::string bytes = "solid binary";
+    bytes.resize(80, ' ');
+    const auto put = [&bytes](const void* data, size_t size) { bytes.append(static_cast<const char*>(data), size); };
+    const auto count = static_cast<u32>(triangles.size());
+    put(&count, sizeof(count));
+    for (const auto& triangle : triangles)
+    {
+        const glm::vec3 normal(0.0f);
+        put(&normal, sizeof(normal));
+        put(triangle.data(), sizeof(triangle));
+        const u16 attributes = 0;
+        put(&attributes, sizeof(attributes));
+    }
+    return bytes;
+}
+
+static std::string AsciiStl(const Triangles& triangles)
+{
+    std::ostringstream out;
+    out << "solid cap\n";
+    for (const auto& triangle : triangles)
+    {
+        out << "  facet normal 0 0 0\n    outer loop\n";
+        for (const glm::vec3& p : triangle)
+            out << "      vertex " << p.x << ' ' << p.y << ' ' << p.z << '\n';
+        out << "    endloop\n  endfacet\n";
+    }
+    out << "endsolid cap\n";
+    return out.str();
+}
+
+/// The 100 x 60 x 40 mm box of the binary STL as quads, in every corner form OBJ has.
+static const char* kBoxObj = R"(# its bottom face on z = 0
+o lid
+v 0 -30 0
+v 100 -30 0
+v 0 30 0
+v 100 30 0
+v 0 -30 40
+v 100 -30 40
+v 0 30 40
+v 100 30 40
+vt 0 0
+vn 0 0 1
+f 1/1 3/1 4/1 2/1
+f 5//1 6//1 8//1 7//1
+f 1/1/1 2/1/1 6/1/1 5/1/1
+f -6 -2 -1 -5
+f 1 5 7 3
+f 2 4 8 6
+)";
+
+static void WriteFile(const std::filesystem::path& path, const std::string& bytes)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << bytes;
+}
+
+/// The lowest and highest vertex of a loaded model's first primitive.
+static std::pair<glm::vec3, glm::vec3> BoundsOf(const Model3DComponent& model)
+{
+    glm::vec3 low(1e9f);
+    glm::vec3 high(-1e9f);
+    for (const RD3d::Vertex& vertex : model.ModelData->GetGeometry()[0].primitive[0].vertices)
+    {
+        low = glm::min(low, vertex.position);
+        high = glm::max(high, vertex.position);
+    }
+    return {low, high};
+}
+
+// A box robot whose links are mesh files in a ROS package: a 100 x 60 x 40 mm
+// base standing on its bottom face (binary STL, OBJ visual), a 40 x 40 x 10 mm
+// cap welded on top (ASCII STL), a 20 mm glTF knob on the cap, and a COLLADA
+// camera that is skipped.
+static const char* kMeshBot = R"(<robot name="meshbot">
+  <link name="base">
+    <inertial>
+      <origin xyz="0.05 0 0.02"/>
+      <mass value="1"/>
+      <inertia ixx="4.33e-4" iyy="9.67e-4" izz="1.13e-3"/>
+    </inertial>
+    <visual><geometry><mesh filename="package://mesh_pkg/meshes/base.obj" scale="0.001 0.001 0.001"/></geometry></visual>
+    <collision><geometry><mesh filename="package://mesh_pkg/meshes/base.stl" scale="0.001 0.001 0.001"/></geometry></collision>
+  </link>
+  <link name="cap">
+    <inertial>
+      <origin xyz="0 0 0.005"/>
+      <mass value="0.1"/>
+      <inertia ixx="1.4e-5" iyy="1.4e-5" izz="2.7e-5"/>
+    </inertial>
+    <visual><geometry><mesh filename="package://mesh_pkg/meshes/cap.stl" scale="0.001 0.001 0.001"/></geometry></visual>
+    <collision><geometry><mesh filename="package://mesh_pkg/meshes/cap.stl" scale="0.001 0.001 0.001"/></geometry></collision>
+  </link>
+  <joint name="cap_joint" type="fixed"><parent link="base"/><child link="cap"/><origin xyz="0.05 0 0.04"/></joint>
+  <link name="knob">
+    <inertial><origin xyz="0 0 0.01"/><mass value="0.01"/><inertia ixx="6.7e-7" iyy="6.7e-7" izz="6.7e-7"/></inertial>
+    <visual><origin xyz="0 0 0.01"/><geometry><mesh filename="package://mesh_pkg/meshes/knob.gltf" scale="0.02 0.02 0.02"/></geometry></visual>
+    <collision><origin xyz="0 0 0.01"/><geometry><mesh filename="package://mesh_pkg/meshes/knob.gltf" scale="0.02 0.02 0.02"/></geometry></collision>
+  </link>
+  <joint name="knob_joint" type="fixed"><parent link="cap"/><child link="knob"/><origin xyz="0 0 0.01"/></joint>
+  <link name="camera">
+    <visual><geometry><mesh filename="package://mesh_pkg/meshes/camera.dae"/></geometry></visual>
+  </link>
+  <joint name="camera_joint" type="fixed"><parent link="base"/><child link="camera"/><origin xyz="0.1 0 0.02"/></joint>
+</robot>
+)";
+
+static void TestUrdfMeshes()
+{
+    std::cout << "TestUrdfMeshes\n";
+    std::filesystem::remove_all(UrdfDir());
+    // The URDF sits in the package's urdf/ folder, as in a ROS workspace; package:// finds the package above it.
+    const std::filesystem::path package = UrdfDir() / "mesh_pkg";
+    const std::filesystem::path meshes = package / "meshes";
+    WriteFile(meshes / "base.stl", BinaryStl(BoxTriangles({0.0f, -30.0f, 0.0f}, {100.0f, 30.0f, 40.0f})));
+    WriteFile(meshes / "base.obj", kBoxObj);
+    WriteFile(meshes / "cap.stl", AsciiStl(BoxTriangles({-20.0f, -20.0f, 0.0f}, {20.0f, 20.0f, 10.0f})));
+    std::string error;
+    CHECK(WritePrimitiveGltf(meshes / "knob.gltf", PrimitiveShape::Cube, {0.8f, 0.1f, 0.1f, 1.0f}, 0.5f, &error),
+          "the knob's glTF is written: " + error);
+    WriteFile(package / "urdf" / "meshbot.urdf", kMeshBot);
+    // The editor mounts the project's assets; the collider's model path resolves through that mount.
+    Vfs::Get().Mount("game:", UrdfDir());
+
+    Physics::UrdfImportOptions options;
+    options.Position = {0.0f, 0.2f, 0.0f};
+    options.ModelFolder = UrdfDir() / "Models";
+    options.AssetRoot = UrdfDir();
+    for (const bool device : {true, false})
+    {
+        g_StubHasDevice = device;
+        const std::string with = device ? " (with a device)" : " (with no device)";
+        auto scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().TickRate = 240.0f;
+        MakeFloor(scene);
+        Entity root = Physics::ImportUrdf(*scene, package / "urdf" / "meshbot.urdf", options, error);
+        CHECK(root, "the mesh robot imports through package://" + with + ": " + error);
+        if (!root)
+            continue;
+        Entity base = ChildNamed(scene, root, "base");
+        Entity cap = ChildNamed(scene, root, "cap");
+        Entity knob = ChildNamed(scene, root, "knob");
+        Entity camera = base ? ChildNamed(scene, base, "camera") : Entity{};
+        if (!base || !cap || !knob || !camera)
+        {
+            CHECK(false, "every link of the mesh robot is an entity");
+            continue;
+        }
+
+        const auto* collider = base.TryGetComponent<MeshCollider3DComponent>();
+        CHECK(collider != nullptr && collider->ModelPath == "Models/meshbot/base_collision.gltf" && collider->Convex &&
+                  collider->Friction == 1.0f && std::filesystem::is_regular_file(UrdfDir() / collider->ModelPath),
+              "a mesh collision is a convex mesh collider on the dynamic link, its own model written beside the "
+              "visuals");
+        CHECK(Near(base.GetComponent<RigidBody3DComponent>().CenterOfMassOffset, glm::vec3(0.0f), 1e-3f) &&
+                  Near(cap.GetComponent<RigidBody3DComponent>().CenterOfMassOffset, glm::vec3(0.0f), 1e-3f),
+              "the centres of mass sit where <inertial> puts them, at the middle of each hull");
+        CHECK(cap.GetComponent<MeshCollider3DComponent>().ModelPath == "Models/meshbot/cap_collision.gltf" &&
+                  knob.HasComponent<MeshCollider3DComponent>(),
+              "ASCII STL and glTF collisions become mesh colliders too");
+
+        Entity look = ChildNamed(scene, base, "base visual");
+        const auto* model = look ? look.TryGetComponent<Model3DComponent>() : nullptr;
+        if (model != nullptr && model->IsLoaded)
+        {
+            // Flat: a box corner is a vertex of each of its three faces, with that face's normal. The loader
+            // merges the corners a face's two triangles share, so 24 remain of the 36 written; smooth would be 8.
+            const RD3d::Primitive& primitive = model->ModelData->GetGeometry()[0].primitive[0];
+            const auto [low, high] = BoundsOf(*model);
+            CHECK(model->ModelPath == "Models/meshbot/base.gltf" && primitive.indices.size() == 36 &&
+                      primitive.vertices.size() == 24 && Near(low, {0.0f, 0.0f, -0.03f}) &&
+                      Near(high, {0.1f, 0.04f, 0.03f}),
+                  "the OBJ's six quads are twelve flat triangles, in metres, URDF z up along Y");
+        }
+        else
+        {
+            CHECK(false, "the OBJ visual is written as a glTF that loads");
+        }
+        Entity knobLook = ChildNamed(scene, knob, "knob visual");
+        CHECK(knobLook && knobLook.GetComponent<Model3DComponent>().ModelPath == "mesh_pkg/meshes/knob.gltf" &&
+                  Near(knobLook.GetComponent<TransformComponent>().Scale, glm::vec3(0.02f)),
+              "a glTF visual is drawn from its own file, scaled by the entity");
+        CHECK(ChildNamed(scene, cap, "cap visual") && !ChildNamed(scene, camera, "camera visual"),
+              "an ASCII STL visual is imported; a COLLADA one is skipped");
+
+        // Dropped from 20 cm, the base comes to rest on its bottom face: its origin, a corner of the mesh, on the
+        // floor, where a box centred on the origin would leave it 2 cm up.
+        scene->OnRuntimeStart();
+        CHECK(base.GetComponent<RigidBody3DComponent>().RuntimeBodyID != 0xFFFFFFFF &&
+                  knob.GetComponent<RigidBody3DComponent>().RuntimeBodyID != 0xFFFFFFFF,
+              "Play builds the colliders from their models" + with);
+        for (int i = 0; i < 480; ++i)
+            scene->StepSimulation();
+        const glm::vec3 at = WorldPositionOf(scene, base);
+        const glm::vec3 capAt = WorldPositionOf(scene, cap);
+        const glm::vec3 knobAt = WorldPositionOf(scene, knob);
+        std::cout << "  base at " << at.y << ", cap at " << capAt.y << ", knob at " << knobAt.y << with << "\n";
+        CHECK(std::abs(at.y) < 0.005f && std::abs(capAt.y - 0.04f) < 0.005f && std::abs(knobAt.y - 0.05f) < 0.005f &&
+                  std::abs(UpOf(base).y - 1.0f) < 1e-3f,
+              "the base rests flat on its mesh's bottom face, the cap and the knob stacked on it" + with);
+        scene->OnRuntimeStop();
+    }
+    g_StubHasDevice = true;
+
+    // A bolted stand: a massless link that collides with triangles, its mesh named by file:// and its visual
+    // by a path relative to the URDF.
+    {
+        const std::string stand = R"(<robot name="stand">
+  <link name="world"/>
+  <link name="stand">
+    <visual><geometry><mesh filename="../meshes/base.obj" scale="0.001 0.001 0.001"/></geometry></visual>
+    <collision><geometry><mesh filename="file://)" +
+                                  (meshes / "base.stl").generic_string() +
+                                  R"(" scale="0.001 0.001 0.001"/></geometry></collision>
+  </link>
+  <joint name="bolt" type="fixed"><parent link="world"/><child link="stand"/></joint>
+</robot>
+)";
+        WriteFile(package / "urdf" / "stand.urdf", stand);
+        auto scene = CreateRef<Scene>();
+        scene->GetPhysicsSettings().TickRate = 240.0f;
+        Physics::UrdfImportOptions onFloor = options;
+        onFloor.Position = glm::vec3(0.0f);
+        Entity root = Physics::ImportUrdf(*scene, package / "urdf" / "stand.urdf", onFloor, error);
+        Entity link = root ? ChildNamed(scene, root, "stand") : Entity{};
+        const auto* collider = link ? link.TryGetComponent<MeshCollider3DComponent>() : nullptr;
+        CHECK(collider != nullptr && !collider->Convex &&
+                  link.GetComponent<RigidBody3DComponent>().Type == RigidBody3DComponent::BodyType::Static &&
+                  ChildNamed(scene, link, "stand visual"),
+              "file:// and relative mesh paths resolve; a static link collides with the triangles themselves: " +
+                  error);
+        Entity ball = MakeBody(scene, "Ball", {0.05f, 0.3f, 0.0f}, 0.01f);
+        scene->OnRuntimeStart();
+        for (int i = 0; i < 480; ++i)
+            scene->StepSimulation();
+        const float y = WorldPositionOf(scene, ball).y;
+        std::cout << "  ball on the stand at " << y << "\n";
+        CHECK(std::abs(y - 0.05f) < 0.005f, "a ball dropped on the stand rests on its top face, 4 cm up");
+        scene->OnRuntimeStop();
+    }
+
+    // A broken mesh refuses the robot with the URDF's line, the file and where in it.
+    struct Bad
+    {
+        const char* what;
+        const char* file;
+        std::string bytes;
+        std::string error;
+    };
+    std::string truncated = BinaryStl(BoxTriangles(glm::vec3(0.0f), glm::vec3(1.0f)));
+    truncated.resize(84 + 50 * 2 - 10);
+    const Bad bad[] = {
+        {"an ASCII facet with two corners", "two.stl",
+         "solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nendloop\nendfacet\nendsolid s\n",
+         "line 2: mesh 'two.stl': line 6: expected 'vertex', found 'endloop'"},
+        {"a binary STL cut short", "cut.stl", truncated,
+         "mesh 'cut.stl': offset 80: 12 triangles need 684 bytes, the file has 174"},
+        {"an OBJ face naming a missing vertex", "hole.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n",
+         "mesh 'hole.obj': line 4: corner '4' names a vertex that is not defined (3 so far)"},
+        {"an OBJ vertex that is not a number", "nan.obj", "v 0 0 0\nv 1 zero 0\n",
+         "mesh 'nan.obj': line 2: a vertex needs three finite numbers"},
+        {"an OBJ with no faces", "empty.obj", "v 0 0 0\n", "mesh 'empty.obj': line 1: the file has no faces"},
+    };
+    for (const Bad& b : bad)
+    {
+        WriteFile(meshes / b.file, b.bytes);
+        const std::string urdf = std::string("<robot name='r'>\n<link name='a'><visual><geometry><mesh "
+                                             "filename='package://mesh_pkg/meshes/") +
+                                 b.file + "'/></geometry></visual></link></robot>";
+        WriteFile(package / "urdf" / "bad.urdf", urdf);
+        auto scene = CreateRef<Scene>();
+        const Entity root = Physics::ImportUrdf(*scene, package / "urdf" / "bad.urdf", options, error);
+        const bool refused = !root && error.find(b.error) != std::string::npos && scene->GetRootEntities().empty();
+        if (!refused)
+            std::cout << "  error was: " << error << "\n";
+        CHECK(refused, std::string("refused: ") + b.what);
+    }
+    const std::pair<const char*, const char*> unresolved[] = {
+        {"package://no_pkg/meshes/base.stl", "the package of mesh 'package://no_pkg/meshes/base.stl' is not found"},
+        {"package://mesh_pkg/meshes/gone.stl", "mesh 'package://mesh_pkg/meshes/gone.stl' is not found at"},
+    };
+    for (const auto& [filename, message] : unresolved)
+    {
+        WriteFile(package / "urdf" / "bad.urdf", std::string("<robot name='r'><link name='a'><collision><geometry>"
+                                                             "<mesh filename='") +
+                                                     filename + "'/></geometry></collision></link></robot>");
+        auto scene = CreateRef<Scene>();
+        const bool refused = !Physics::ImportUrdf(*scene, package / "urdf" / "bad.urdf", options, error) &&
+                             error.find(message) != std::string::npos;
+        if (!refused)
+            std::cout << "  error was: " << error << "\n";
+        CHECK(refused, std::string("refused: ") + filename);
+    }
+    std::filesystem::remove_all(UrdfDir());
+}
+
+// A puck on a planar joint across URDF z: free to slide on the engine's XZ plane, held at its height against
+// gravity, and kept from turning.
+static void TestUrdfPlanarJoint()
+{
+    std::cout << "TestUrdfPlanarJoint\n";
+    const std::filesystem::path table = WriteUrdf("table.urdf", R"(<robot name="table">
+  <link name="world"/>
+  <link name="puck">
+    <inertial><mass value="1"/><inertia ixx="0.01" iyy="0.01" izz="0.01"/></inertial>
+    <collision><geometry><box size="0.2 0.2 0.05"/></geometry></collision>
+  </link>
+  <joint name="glide" type="planar">
+    <parent link="world"/><child link="puck"/>
+    <origin xyz="0 0 0.5"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+</robot>
+)");
+    auto scene = CreateRef<Scene>();
+    scene->GetPhysicsSettings().TickRate = 240.0f;
+    std::string error;
+    Entity root = Physics::ImportUrdf(*scene, table, {}, error);
+    Entity puck = root ? ChildNamed(scene, root, "puck") : Entity{};
+    const auto* joint = puck ? puck.TryGetComponent<Joint3DComponent>() : nullptr;
+    CHECK(joint != nullptr && joint->Type == Joint3DComponent::JointType::Planar && joint->ConnectedEntity == 0 &&
+              Near(joint->Axis, {0.0f, 1.0f, 0.0f}),
+          "a planar joint is a Planar joint to the world across the converted axis: " + error);
+    if (joint == nullptr)
+        return;
+
+    // One second of 2 N along X and -1 N along Z moves 1 kg 1 m and 0.5 m; the push up and the twist do nothing.
+    scene->OnRuntimeStart();
+    const auto id = static_cast<u32>(static_cast<entt::entity>(puck));
+    for (int i = 0; i < 240; ++i)
+    {
+        Physics::AddForce(*scene, id, {2.0f, 30.0f, -1.0f});
+        Physics::AddTorque(*scene, id, {0.1f, 0.2f, 0.3f});
+        scene->StepSimulation();
+    }
+    const glm::vec3 at = WorldPositionOf(scene, puck);
+    const glm::vec3 rotation = puck.GetComponent<TransformComponent>().Rotation;
+    std::cout << "  puck at (" << at.x << ", " << at.y << ", " << at.z << "), turned " << glm::length(rotation)
+              << " rad\n";
+    CHECK(std::abs(at.x - 1.0f) < 0.02f && std::abs(at.z + 0.5f) < 0.02f,
+          "a push slides the puck along both axes of the plane");
+    CHECK(std::abs(at.y - 0.5f) < 1e-3f && glm::length(rotation) < 1e-3f,
+          "it does not leave the plane, under gravity and a push, nor turn under a torque");
+    scene->OnRuntimeStop();
+    std::filesystem::remove_all(UrdfDir());
+}
+
 int main()
 {
     Scene::GetEditorOverlays().LightIcons = false; // no texture loading in headless tests
@@ -2198,6 +2577,8 @@ int main()
     TestFixedStepDeterminism();
     TestContactEvents();
     TestUrdfImport();
+    TestUrdfMeshes();
+    TestUrdfPlanarJoint();
 
     Physics::PhysicsSystem3D::Shutdown();
 

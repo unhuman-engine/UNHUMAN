@@ -677,8 +677,9 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         "Joint 3D", entity,
         [this](Joint3DComponent& joint)
         {
-            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
-            PropertyLabel("Type", "Fixed welds; Hinge rotates about the axis; Slider moves along it; Ball pivots.");
+            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
+            PropertyLabel("Type", "Fixed welds; Hinge rotates about the axis; Slider moves along it; Ball pivots; "
+                                  "Planar moves in the plane across the axis without turning.");
             int type = static_cast<int>(joint.Type);
             if (ImGui::Combo("##JointType", &type, kTypes, IM_ARRAYSIZE(kTypes)))
                 joint.Type = static_cast<Joint3DComponent::JointType>(type);
@@ -710,6 +711,13 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             }
 
             DrawVec3Control("Anchor", joint.Anchor);
+            if (joint.Type == Joint3DComponent::JointType::Planar)
+            {
+                DrawVec3Control("Axis", joint.Axis);
+                PropertyLabel("Friction (N)");
+                ImGui::DragFloat("##JointFriction", &joint.Friction, 0.01f, 0.0f, 10000.0f);
+                PropertyNote("No motor or encoder: there is no single position to drive.");
+            }
             if (joint.Type == Joint3DComponent::JointType::Hinge || joint.Type == Joint3DComponent::JointType::Slider)
             {
                 DrawVec3Control("Axis", joint.Axis);
@@ -827,6 +835,9 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         "Mesh Collider 3D", entity,
         [](auto& components)
         {
+            PropertyLabel("Model", "A model to collide as, never drawn, e.g. Models/robot/link_collision.gltf. "
+                                   "Empty: the entity's own 3D Model.");
+            ImGui::InputText("##ColliderModel", &components.ModelPath);
             PropertyLabel("Convex", "A hull around the model's vertices. Off: its triangles, for static and kinematic "
                                     "bodies only; a dynamic body still gets the hull.");
             ImGui::Checkbox("##Convex", &components.Convex);

@@ -19,6 +19,12 @@ namespace UHE::Physics
     return {v.x, v.z, -v.y};
 }
 
+/// @brief A Z-up scale per axis in engine space: (x, y, z) -> (x, z, y), since a scale has no direction.
+[[nodiscard]] inline glm::dvec3 ZUpScaleToEngine(const glm::dvec3& s)
+{
+    return {s.x, s.z, s.y};
+}
+
 /// @brief A Z-up rotation in engine space.
 [[nodiscard]] inline glm::dquat ZUpToEngine(const glm::dquat& q)
 {

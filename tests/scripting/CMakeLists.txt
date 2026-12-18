@@ -14,6 +14,7 @@ add_executable(scripting_test
     # The scene harness's renderer/font/texture/model stubs: ScriptEngine only
     # needs the scene, and the scene needs a renderer that is not there.
     ${CMAKE_SOURCE_DIR}/tests/scene/stubs.cpp
+    model_stub.cpp
     # Reuses the rendergraph log stub (UHE::Log statics without ImGui).
     ${CMAKE_SOURCE_DIR}/tests/rendergraph/log_stub.cpp
     # Real units under test

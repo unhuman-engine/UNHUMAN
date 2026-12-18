@@ -1121,7 +1121,7 @@ void Editor::ImportUrdf()
     if (file.empty())
         return;
     Physics::UrdfImportOptions options;
-    options.VisualFolder = m_Project->AssetPath / "Models";
+    options.ModelFolder = m_Project->AssetPath / "Models";
     options.AssetRoot = m_Project->AssetPath;
     std::string error;
     Entity robot = Physics::ImportUrdf(*m_ActiveScene, file, options, error);

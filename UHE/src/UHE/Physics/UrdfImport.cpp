@@ -1,7 +1,11 @@
 #include "uhepch.h"
 #include "UHE/Physics/UrdfImport.h"
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -11,6 +15,7 @@
 #include <set>
 #include <span>
 #include "UHE/AssetsManager/AssetImport.h"
+#include "UHE/AssetsManager/MeshFile.h"
 #include "UHE/AssetsManager/PrimitiveGltf.h"
 #include "UHE/Core/Xml.h"
 #include "UHE/Physics/ZUp.h"
@@ -49,9 +54,12 @@ enum class GeometryType
 struct ShapeGeometry
 {
     GeometryType Type = GeometryType::Box;
-    glm::dvec3 Size{0.0}; ///< box: full lengths along x, y and z
-    double Radius = 0.0;  ///< sphere and cylinder
-    double Length = 0.0;  ///< cylinder, along z
+    glm::dvec3 Size{0.0};  ///< box: full lengths along x, y and z
+    double Radius = 0.0;   ///< sphere and cylinder
+    double Length = 0.0;   ///< cylinder, along z
+    std::string Filename;  ///< mesh: a package://, file:// or relative path, as the URDF gives it
+    glm::dvec3 Scale{1.0}; ///< mesh
+    u32 Line = 0;          ///< mesh: of the <mesh> element, for what goes wrong with its file
 };
 
 /// A `<visual>` or a `<collision>`.
@@ -113,10 +121,15 @@ struct Robot
     std::vector<int> Order; ///< links, every parent before its children
 };
 
+bool Fail(std::string& error, u32 line, const std::string& message)
+{
+    error = "line " + std::to_string(line) + ": " + message;
+    return false;
+}
+
 bool Fail(std::string& error, const Xml::Element& at, const std::string& message)
 {
-    error = "line " + std::to_string(at.Line) + ": " + message;
-    return false;
+    return Fail(error, at.Line, message);
 }
 
 /// Exactly out.size() finite numbers separated by whitespace, in C locale whatever the process uses.
@@ -227,7 +240,15 @@ bool ReadGeometry(const Xml::Element& shape, ShapeGeometry& geometry, std::strin
         if (child.Name == "mesh")
         {
             geometry.Type = GeometryType::Mesh;
-            return true;
+            geometry.Line = child.Line;
+            const std::string* filename = child.FindAttribute("filename");
+            if (filename == nullptr || filename->empty())
+                return Fail(error, child, "<mesh> needs a filename");
+            geometry.Filename = *filename;
+            if (!ReadVector(child, "scale", geometry.Scale, false, error))
+                return false;
+            return (geometry.Scale.x != 0.0 && geometry.Scale.y != 0.0 && geometry.Scale.z != 0.0) ||
+                   Fail(error, child, "<mesh> scale must not be zero");
         }
     }
     return Fail(error, *element, "<geometry> holds no box, sphere, cylinder or mesh");
@@ -537,8 +558,16 @@ void SetLocalPose(Entity entity, const glm::vec3& position, const glm::dquat& ro
     transform.Rotation = EulerAngles(rotation);
 }
 
+/// A link's mesh collision, written in the link's space with its origin and scale applied.
+struct CollisionFile
+{
+    std::filesystem::path Path;
+    glm::vec3 HullCentre{0.0f}; ///< of a link with mass, where Jolt puts the centre of mass of its hull
+};
+
 /// The collider of \p shape, in its link's space; returns the shape's centre there.
-glm::vec3 AddCollider(Entity entity, const Shape& shape)
+glm::vec3 AddCollider(Entity entity, const Shape& shape, const CollisionFile& mesh, bool dynamic,
+                      const UrdfImportOptions& options)
 {
     const glm::vec3 offset(ZUpToEngine(shape.Origin.Position));
     const glm::vec3 rotation = EulerAngles(ZUpToEngine(shape.Origin.Rotation));
@@ -577,7 +606,14 @@ glm::vec3 AddCollider(Entity entity, const Shape& shape)
             break;
         }
         case GeometryType::Mesh:
-            break;
+        {
+            // Jolt collides with triangles only on a body that does not move; a dynamic one gets their hull.
+            auto& collider = entity.AddComponent<MeshCollider3DComponent>();
+            collider.ModelPath = MakeAssetRelativePath(mesh.Path, options.AssetRoot);
+            collider.Convex = dynamic;
+            collider.Friction = kFriction;
+            return mesh.HullCentre;
+        }
     }
     return offset;
 }
@@ -660,10 +696,259 @@ void AddJoint(Entity entity, const Joint& joint, u64 connected, const Robot& rob
             component.Type = Joint3DComponent::JointType::Slider;
             SetLimits(component, joint, robot);
             break;
-        default: // fixed: floating and planar joints are never built
+        case JointType::Planar:
+            component.Type = Joint3DComponent::JointType::Planar;
+            break;
+        default: // fixed: a floating joint is never built
             component.Type = Joint3DComponent::JointType::Fixed;
             break;
     }
+}
+
+enum class MeshFormat
+{
+    Stl,
+    Obj,
+    Gltf, ///< .gltf and .glb
+    Collada,
+    Other,
+};
+
+MeshFormat FormatOf(const ShapeGeometry& mesh)
+{
+    std::string extension = std::filesystem::path(mesh.Filename).extension().string();
+    for (char& c : extension)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension == ".stl")
+        return MeshFormat::Stl;
+    if (extension == ".obj")
+        return MeshFormat::Obj;
+    if (extension == ".gltf" || extension == ".glb")
+        return MeshFormat::Gltf;
+    return extension == ".dae" ? MeshFormat::Collada : MeshFormat::Other;
+}
+
+/// Whether the importer reads \p shape's mesh; a warning names the file when it does not.
+bool IsReadable(const Robot& robot, const Link& link, const Shape& shape)
+{
+    const MeshFormat format = FormatOf(shape.Geometry);
+    const std::string file = std::filesystem::path(shape.Geometry.Filename).filename().string();
+    if (format == MeshFormat::Collada)
+        UHE_CORE_WARN("URDF '{0}': link '{1}' has a COLLADA mesh '{2}', which is not imported; convert it to glTF, "
+                      "STL or OBJ",
+                      robot.Name, link.Name, file);
+    else if (format == MeshFormat::Other)
+        UHE_CORE_WARN("URDF '{0}': link '{1}' has a mesh '{2}' in a format that is not imported; glTF, STL and OBJ "
+                      "are",
+                      robot.Name, link.Name, file);
+    return format != MeshFormat::Collada && format != MeshFormat::Other;
+}
+
+/// Each link's collider: the first of its collisions the importer can build, since an entity has one collider.
+std::vector<const Shape*> ChooseColliders(const Robot& robot, const UrdfImportOptions& options)
+{
+    std::vector<const Shape*> colliders(robot.Links.size(), nullptr);
+    for (size_t i = 0; i < robot.Links.size(); ++i)
+    {
+        const Link& link = robot.Links[i];
+        for (const Shape& shape : link.Collisions)
+        {
+            if (shape.Geometry.Type == GeometryType::Mesh)
+            {
+                if (options.ModelFolder.empty())
+                {
+                    UHE_CORE_WARN("URDF '{0}': link '{1}' has a mesh collision, which is not imported with no model "
+                                  "folder to write it to",
+                                  robot.Name, link.Name);
+                    continue;
+                }
+                if (!IsReadable(robot, link, shape))
+                    continue;
+            }
+            if (colliders[i] != nullptr)
+                UHE_CORE_WARN("URDF '{0}': link '{1}' has more than one collision; an entity has one collider, so "
+                              "only the first is imported",
+                              robot.Name, link.Name);
+            else
+                colliders[i] = &shape;
+        }
+    }
+    return colliders;
+}
+
+/// The folder of ROS package \p name: the first of that name from the absolute \p folder up, as one of those
+/// folders or a child of one, then the same for each entry of ROS_PACKAGE_PATH.
+std::optional<std::filesystem::path> FindPackage(const std::string& name, const std::filesystem::path& folder)
+{
+    std::error_code ec;
+    const auto packageAt = [&](const std::filesystem::path& dir) -> std::optional<std::filesystem::path>
+    {
+        if (dir.filename() == name)
+            return dir;
+        if (std::filesystem::is_directory(dir / name, ec))
+            return dir / name;
+        return std::nullopt;
+    };
+    for (std::filesystem::path dir = folder;; dir = dir.parent_path())
+    {
+        if (std::optional<std::filesystem::path> found = packageAt(dir))
+            return found;
+        if (dir == dir.parent_path())
+            break;
+    }
+
+    constexpr char kListSeparator = std::filesystem::path::preferred_separator == '\\' ? ';' : ':';
+    const char* list = std::getenv("ROS_PACKAGE_PATH");
+    for (std::string_view rest = list != nullptr ? list : ""; !rest.empty();)
+    {
+        const size_t end = std::min(rest.find(kListSeparator), rest.size());
+        std::filesystem::path entry(rest.substr(0, end));
+        rest.remove_prefix(std::min(end + 1, rest.size()));
+        if (!entry.has_filename())
+            entry = entry.parent_path(); // "path/to/src/"
+        if (entry.empty() || !std::filesystem::is_directory(entry, ec))
+            continue;
+        if (std::optional<std::filesystem::path> found = packageAt(entry))
+            return found;
+    }
+    return std::nullopt;
+}
+
+/// The file a <mesh> names: package://<package>/<path>, file://<path>, or a path relative to the URDF's folder.
+bool ResolveMesh(const ShapeGeometry& mesh, const std::filesystem::path& folder, std::filesystem::path& path,
+                 std::string& error)
+{
+    constexpr std::string_view kPackage = "package://";
+    constexpr std::string_view kFile = "file://";
+    const std::string_view name = mesh.Filename;
+    if (name.starts_with(kPackage))
+    {
+        const std::string_view rest = name.substr(kPackage.size());
+        const size_t slash = rest.find('/');
+        if (slash == 0 || slash == std::string_view::npos || slash + 1 == rest.size())
+            return Fail(error, mesh.Line, "mesh '" + mesh.Filename + "' names no file in a package");
+        const std::string package(rest.substr(0, slash));
+        const std::optional<std::filesystem::path> root = FindPackage(package, folder);
+        if (!root)
+            return Fail(error, mesh.Line,
+                        "the package of mesh '" + mesh.Filename +
+                            "' is not found: no folder above the URDF is named '" + package +
+                            "' or holds one, and neither does an entry of ROS_PACKAGE_PATH");
+        path = *root / rest.substr(slash + 1);
+    }
+    else if (name.starts_with(kFile))
+    {
+        std::string_view rest = name.substr(kFile.size());
+        // file:///C:/... has a slash before the drive.
+        if (rest.size() > 2 && rest[0] == '/' && rest[2] == ':')
+            rest.remove_prefix(1);
+        path = folder / rest;
+    }
+    else
+    {
+        path = folder / name;
+    }
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec) ||
+           Fail(error, mesh.Line, "mesh '" + mesh.Filename + "' is not found at '" + path.string() + "'");
+}
+
+/// Reads all of \p path, its size checked first: the file is untrusted and could be any size.
+bool ReadFile(const std::filesystem::path& path, size_t maxBytes, std::string& text, std::string& error)
+{
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    if (ec)
+    {
+        error = "cannot read '" + path.string() + "': " + ec.message();
+        return false;
+    }
+    if (size > maxBytes)
+    {
+        error = std::to_string(size) + " bytes; the limit is " + std::to_string(maxBytes);
+        return false;
+    }
+    text.assign(static_cast<size_t>(size), '\0');
+    std::ifstream in(path, std::ios::binary);
+    in.read(text.data(), static_cast<std::streamsize>(size));
+    if (!in)
+    {
+        error = "cannot read '" + path.string() + "'";
+        return false;
+    }
+    return true;
+}
+
+/// The triangles of \p geometry's mesh in engine axes, scaled, then placed by \p place (engine space).
+bool LoadMesh(const ShapeGeometry& geometry, const std::filesystem::path& folder, const Pose& place,
+              MeshFile::Mesh& mesh, std::string& error)
+{
+    std::filesystem::path path;
+    if (!ResolveMesh(geometry, folder, path, error))
+        return false;
+    const std::string what = "mesh '" + path.filename().string() + "': ";
+    const MeshFormat format = FormatOf(geometry);
+    if (format == MeshFormat::Gltf)
+    {
+        RD3d::Model model;
+        RD3d::ModelLoadOptions load;
+        load.upload = false;
+        if (!model.loadModel(path, load))
+            return Fail(error, geometry.Line, what + "the glTF does not load");
+        mesh = {};
+        for (const RD3d::Mesh& node : model.GetMesh())
+        {
+            // Placed as a mesh collider places it: a skinned mesh sits at the model's origin.
+            const glm::mat4 local = node.skinIndex >= 0 ? glm::mat4(1.0f) : node.LocalTransform;
+            for (const RD3d::Primitive& primitive : model.GetGeometry()[node.geometryIndex].primitive)
+            {
+                const auto first = static_cast<u32>(mesh.Positions.size());
+                for (const RD3d::Vertex& vertex : primitive.vertices)
+                    mesh.Positions.emplace_back(local * glm::vec4(vertex.position, 1.0f));
+                for (const u32 index : primitive.indices)
+                    mesh.Indices.push_back(first + index);
+            }
+        }
+    }
+    else
+    {
+        const MeshFile::Limits limits;
+        std::string bytes;
+        std::string message;
+        if (!ReadFile(path, limits.MaxBytes, bytes, message) ||
+            !(format == MeshFormat::Stl ? MeshFile::ReadStl(bytes, mesh, message, limits)
+                                        : MeshFile::ReadObj(bytes, mesh, message, limits)))
+            return Fail(error, geometry.Line, what + message);
+    }
+
+    // glTF is Y-up like the engine, so only its scale changes axes; STL and OBJ are in the link's Z-up frame.
+    const bool zUp = format != MeshFormat::Gltf;
+    const glm::dvec3 scale = zUp ? geometry.Scale : ZUpScaleToEngine(geometry.Scale);
+    for (glm::vec3& position : mesh.Positions)
+    {
+        const glm::dvec3 scaled = glm::dvec3(position) * scale;
+        position = glm::vec3(place.Rotation * (zUp ? ZUpToEngine(scaled) : scaled) + place.Position);
+    }
+    // A mirroring scale turns the triangles inside out: their winding turns back.
+    if (scale.x * scale.y * scale.z < 0.0)
+        for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3)
+            std::swap(mesh.Indices[i + 1], mesh.Indices[i + 2]);
+    return true;
+}
+
+/// The centre of mass Jolt gives the hull of \p positions, from which a body's CenterOfMassOffset is measured.
+glm::vec3 HullCentre(const std::vector<glm::vec3>& positions)
+{
+    JPH::ConvexHullShapeSettings settings;
+    settings.mPoints.reserve(positions.size());
+    for (const glm::vec3& p : positions)
+        settings.mPoints.emplace_back(p.x, p.y, p.z);
+    const JPH::ShapeSettings::ShapeResult hull = settings.Create();
+    // A hull Jolt cannot build fails again in Play, which says so: the link gets no body to offset.
+    if (hull.HasError())
+        return glm::vec3(0.0f);
+    const JPH::Vec3 centre = hull.Get()->GetCenterOfMass();
+    return {centre.GetX(), centre.GetY(), centre.GetZ()};
 }
 
 struct VisualFile
@@ -672,63 +957,108 @@ struct VisualFile
     int Link = -1;
     std::string EntityName;
     std::filesystem::path Path;
+    glm::vec3 Scale{1.0f}; ///< the entity's: a unit shape's size, or a glTF mesh's own scale
 };
 
-/// Writes the visuals before any entity exists, so a file that cannot be written leaves the scene untouched.
-bool WriteVisuals(const Robot& robot, const UrdfImportOptions& options, std::vector<VisualFile>& files,
-                  std::string& error)
+/**
+ * Writes the visuals and the mesh collisions before any entity exists, so a
+ * file that cannot be read or written leaves the scene untouched. A glTF
+ * visual is used as it is; every other one is written as a glTF.
+ */
+bool WriteModels(const Robot& robot, const std::filesystem::path& urdfFolder, const UrdfImportOptions& options,
+                 const std::vector<const Shape*>& colliders, std::vector<VisualFile>& visuals,
+                 std::vector<CollisionFile>& collisions, std::string& error)
 {
-    if (options.VisualFolder.empty())
+    if (options.ModelFolder.empty())
         return true;
-    const std::filesystem::path folder = options.VisualFolder / FileStem(robot.Name);
+    const std::filesystem::path folder = options.ModelFolder / FileStem(robot.Name);
     std::set<std::string> stems;
+    const auto fileFor = [&](const std::string& name)
+    {
+        std::string stem = FileStem(name);
+        for (int n = 2; !stems.insert(stem).second; ++n)
+            stem = FileStem(name) + "_" + std::to_string(n);
+        return folder / (stem + ".gltf");
+    };
+    constexpr float kRoughness = 0.6f;
     for (const int index : robot.Order)
     {
-        const Link& link = robot.Links[static_cast<size_t>(index)];
-        for (size_t i = 0; i < link.Visuals.size(); ++i)
+        const auto i = static_cast<size_t>(index);
+        const Link& link = robot.Links[i];
+        for (size_t v = 0; v < link.Visuals.size(); ++v)
         {
-            const Shape& visual = link.Visuals[i];
-            if (visual.Geometry.Type == GeometryType::Mesh)
-            {
-                UHE_CORE_WARN("URDF '{0}': link '{1}' has a mesh visual, which is not imported", robot.Name, link.Name);
+            const Shape& visual = link.Visuals[v];
+            const ShapeGeometry& geometry = visual.Geometry;
+            if (geometry.Type == GeometryType::Mesh && !IsReadable(robot, link, visual))
                 continue;
-            }
-            const std::string suffix = link.Visuals.size() > 1 ? " " + std::to_string(i + 1) : std::string();
-            std::string stem = FileStem(link.Name + suffix);
-            for (int n = 2; !stems.insert(stem).second; ++n)
-                stem = FileStem(link.Name + suffix) + "_" + std::to_string(n);
-
-            VisualFile file;
+            const std::string suffix = link.Visuals.size() > 1 ? " " + std::to_string(v + 1) : std::string();
+            VisualFile& file = visuals.emplace_back();
             file.Visual = &visual;
             file.Link = index;
             file.EntityName = visual.Name.empty() ? link.Name + " visual" + suffix : visual.Name;
-            file.Path = folder / (stem + ".gltf");
-            const PrimitiveShape shape = visual.Geometry.Type == GeometryType::Box      ? PrimitiveShape::Cube
-                                         : visual.Geometry.Type == GeometryType::Sphere ? PrimitiveShape::Sphere
-                                                                                        : PrimitiveShape::Cylinder;
-            if (!WritePrimitiveGltf(file.Path, shape, visual.Color, 0.6f, &error))
+            if (geometry.Type == GeometryType::Mesh && FormatOf(geometry) == MeshFormat::Gltf)
+            {
+                file.Scale = glm::vec3(ZUpScaleToEngine(geometry.Scale));
+                if (!ResolveMesh(geometry, urdfFolder, file.Path, error))
+                    return false;
+                continue;
+            }
+            file.Path = fileFor(link.Name + suffix);
+            bool written = false;
+            switch (geometry.Type)
+            {
+                case GeometryType::Box:
+                    file.Scale = glm::vec3(ZUpScaleToEngine(geometry.Size));
+                    written = WritePrimitiveGltf(file.Path, PrimitiveShape::Cube, visual.Color, kRoughness, &error);
+                    break;
+                case GeometryType::Sphere:
+                    file.Scale = glm::vec3(static_cast<float>(2.0 * geometry.Radius));
+                    written = WritePrimitiveGltf(file.Path, PrimitiveShape::Sphere, visual.Color, kRoughness, &error);
+                    break;
+                case GeometryType::Cylinder:
+                    file.Scale = glm::vec3(2.0 * geometry.Radius, geometry.Length, 2.0 * geometry.Radius);
+                    written = WritePrimitiveGltf(file.Path, PrimitiveShape::Cylinder, visual.Color, kRoughness, &error);
+                    break;
+                case GeometryType::Mesh:
+                {
+                    MeshFile::Mesh mesh;
+                    written = LoadMesh(geometry, urdfFolder, Pose{}, mesh, error) &&
+                              WriteMeshGltf(file.Path, mesh.Positions, mesh.Indices, MeshShading::Flat, visual.Color,
+                                            kRoughness, &error);
+                    break;
+                }
+            }
+            if (!written)
                 return false;
-            files.push_back(std::move(file));
         }
+
+        const Shape* collider = colliders[i];
+        if (collider == nullptr || collider->Geometry.Type != GeometryType::Mesh)
+            continue;
+        // In the link's space, since a mesh collider has no offset of its own. Smooth shading keeps the
+        // vertices shared, so the triangles of a static link's collider know their neighbours.
+        const Pose origin{ZUpToEngine(collider->Origin.Position), ZUpToEngine(collider->Origin.Rotation)};
+        CollisionFile& file = collisions[i];
+        file.Path = fileFor(link.Name + " collision");
+        MeshFile::Mesh mesh;
+        if (!LoadMesh(collider->Geometry, urdfFolder, origin, mesh, error) ||
+            !WriteMeshGltf(file.Path, mesh.Positions, mesh.Indices, MeshShading::Smooth, collider->Color, kRoughness,
+                           &error))
+            return false;
+        if (link.Inertia && link.Inertia->Mass > 0.0)
+            file.HullCentre = HullCentre(mesh.Positions);
     }
     return true;
 }
 
-/// A child of the link's entity, scaled from the unit shape WritePrimitiveGltf wrote.
+/// A child of the link's entity: a unit shape scaled to size, or a mesh.
 void AddVisual(Scene& scene, Entity linkEntity, const VisualFile& file, const UrdfImportOptions& options)
 {
     Entity entity = scene.CreateEntity(file.EntityName);
     scene.ReparentEntity(entity, linkEntity);
-    const ShapeGeometry& geometry = file.Visual->Geometry;
     SetLocalPose(entity, glm::vec3(ZUpToEngine(file.Visual->Origin.Position)),
                  ZUpToEngine(file.Visual->Origin.Rotation));
-    auto& transform = entity.GetComponent<TransformComponent>();
-    if (geometry.Type == GeometryType::Box)
-        transform.Scale = glm::abs(glm::vec3(ZUpToEngine(geometry.Size)));
-    else if (geometry.Type == GeometryType::Sphere)
-        transform.Scale = glm::vec3(static_cast<float>(2.0 * geometry.Radius));
-    else
-        transform.Scale = glm::vec3(2.0 * geometry.Radius, geometry.Length, 2.0 * geometry.Radius);
+    entity.GetComponent<TransformComponent>().Scale = file.Scale;
 
     auto& model = entity.AddComponent<Model3DComponent>();
     model.ModelPath = MakeAssetRelativePath(file.Path, options.AssetRoot);
@@ -737,7 +1067,9 @@ void AddVisual(Scene& scene, Entity linkEntity, const VisualFile& file, const Ur
     model.IsLoaded = model.ModelData->loadModel(file.Path, load);
 }
 
-Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options, const std::vector<VisualFile>& visuals)
+Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options,
+             const std::vector<const Shape*>& colliders, const std::vector<VisualFile>& visuals,
+             const std::vector<CollisionFile>& collisions)
 {
     const size_t count = robot.Links.size();
     const Link& rootLink = robot.Links[static_cast<size_t>(robot.Root)];
@@ -745,7 +1077,6 @@ Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options,
 
     std::vector<Pose> world(count);
     std::vector<bool> anchored(count, false); // welded to a fixed base through fixed joints only
-    std::vector<const Shape*> colliders(count, nullptr);
     std::vector<bool> massive(count, false);
     std::vector<LinkKind> kind(count, LinkKind::Frame);
     std::vector<int> carrier(count, -1); // the link whose body moves this one; -1 is the world or nothing
@@ -763,19 +1094,6 @@ Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options,
         else
         {
             anchored[i] = fixedBase;
-        }
-
-        for (const Shape& shape : link.Collisions)
-        {
-            if (shape.Geometry.Type == GeometryType::Mesh)
-                UHE_CORE_WARN("URDF '{0}': link '{1}' has a mesh collision, which is not imported", robot.Name,
-                              link.Name);
-            else if (colliders[i] != nullptr)
-                UHE_CORE_WARN("URDF '{0}': link '{1}' has more than one collision; an entity has one collider, so "
-                              "only the first is imported",
-                              robot.Name, link.Name);
-            else
-                colliders[i] = &shape;
         }
 
         // A massless link is a frame of reference; URDF often gives one zero mass instead of no <inertial>.
@@ -830,7 +1148,7 @@ Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options,
             glm::vec3 shapeCentre(0.0f);
             if (colliders[i] != nullptr)
             {
-                shapeCentre = AddCollider(entity, *colliders[i]);
+                shapeCentre = AddCollider(entity, *colliders[i], collisions[i], kind[i] == LinkKind::Dynamic, options);
             }
             else
             {
@@ -857,12 +1175,6 @@ Entity Build(Scene& scene, const Robot& robot, const UrdfImportOptions& options,
         }
         if (joint->Type == JointType::Floating)
             continue;
-        if (joint->Type == JointType::Planar)
-        {
-            UHE_CORE_WARN("URDF '{0}': joint '{1}' is planar, which Jolt joints cannot express; '{2}' moves freely",
-                          robot.Name, joint->Name, link.Name);
-            continue;
-        }
         const int target = carrier[static_cast<size_t>(joint->Parent)];
         if (target < 0 && !fixedBase)
         {
@@ -886,37 +1198,28 @@ Entity ImportUrdf(Scene& scene, const std::filesystem::path& urdf, const UrdfImp
 {
     const std::string file = urdf.filename().string();
     const Xml::Limits limits;
-    std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(urdf, ec);
-    if (ec)
-    {
-        error = "cannot read '" + urdf.string() + "': " + ec.message();
-        return {};
-    }
-    // Checked before reading: the file is untrusted and could be any size.
-    if (size > limits.MaxBytes)
-    {
-        error = file + ": " + std::to_string(size) + " bytes; the limit is " + std::to_string(limits.MaxBytes);
-        return {};
-    }
-    std::string text(static_cast<size_t>(size), '\0');
-    std::ifstream in(urdf, std::ios::binary);
-    in.read(text.data(), static_cast<std::streamsize>(size));
-    if (!in)
-    {
-        error = "cannot read '" + urdf.string() + "'";
-        return {};
-    }
-
+    std::string text;
     std::string message;
-    const std::optional<Xml::Element> document = Xml::Parse(text, message, limits);
+    std::optional<Xml::Element> document;
+    if (ReadFile(urdf, limits.MaxBytes, text, message))
+        document = Xml::Parse(text, message, limits);
     Robot robot;
-    std::vector<VisualFile> visuals;
-    if (!document || !ReadRobot(*document, robot, message) || !WriteVisuals(robot, options, visuals, message))
+    if (!document || !ReadRobot(*document, robot, message))
     {
         error = file + ": " + message;
         return {};
     }
-    return Build(scene, robot, options, visuals);
+
+    const std::vector<const Shape*> colliders = ChooseColliders(robot, options);
+    std::vector<VisualFile> visuals;
+    std::vector<CollisionFile> collisions(robot.Links.size());
+    std::error_code ec;
+    const std::filesystem::path folder = std::filesystem::absolute(urdf, ec).parent_path();
+    if (!WriteModels(robot, folder, options, colliders, visuals, collisions, message))
+    {
+        error = file + ": " + message;
+        return {};
+    }
+    return Build(scene, robot, options, colliders, visuals, collisions);
 }
 } // namespace UHE::Physics

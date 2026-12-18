@@ -91,12 +91,6 @@ bool Renderer3D::IsLightingEnabled() { return false; }
 void Renderer3D::SetLightingEnabled(bool) {}
 void Renderer3D::RestartMaterialRegion() {}
 
-// ---- Texture2D: pure factory in the real engine; the harness never creates
-// GPU textures, so every factory returns null (callers null-check already). ----
-Ref<Texture2D> Texture2D::Create(const std::string&, const RHI::SamplerDesc&) { return nullptr; }
-Ref<Texture2D> Texture2D::Create(u32, u32, const RHI::SamplerDesc&) { return nullptr; }
-Ref<Texture2D> Texture2D::CreateFromMemory(const void*, size_t, const RHI::SamplerDesc&) { return nullptr; }
-
 // ---- Font2D: header declares an opaque Impl held via unique_ptr, so the
 // destructor needs a complete definition of Impl in exactly one TU. ----
 struct Font2D::Impl
@@ -122,8 +116,8 @@ Ref<SubTexture2D> SubTexture2D::CreateFromPixels(const Ref<Texture2D>&, glm::vec
 
 } // namespace UHE
 
-// ---- RD3d: animator/model symbols referenced from Scene's update loops.
-// No models are loaded headless, so these are inert. ----
+// ---- RD3d: animator symbols referenced from Scene's update loops, inert here.
+// Models are tests/scene's real loader or tests/scripting/model_stub.cpp. ----
 namespace UHE::RD3d
 {
 Animator::Animator(Ref<Model> model) : m_Model(std::move(model)) {}
@@ -136,44 +130,6 @@ float Animator::GetNormalizedTime() const
     return 0.0f;
 }
 std::vector<LightData> LightSystem::ExtractLights(entt::registry&) { return {}; }
-// Kept on the CPU only (no device to upload to), laid out as the real model
-// lays it out: the geometry owns the vertices and the mesh borrows them, so a
-// mesh collider reads it as it would a loaded model.
-bool Model::LoadFromPrimitives(const std::string& name, std::vector<Primitive> primitives,
-                               std::vector<Material> materials)
-{
-    m_LoadedMaterials = std::move(materials);
-    Geometry geometry;
-    geometry.name = name;
-    for (Primitive& prim : primitives)
-        if (!prim.vertices.empty() && !prim.indices.empty())
-            geometry.primitive.push_back(std::move(prim));
-    if (geometry.primitive.empty())
-        return false;
-    Mesh mesh;
-    mesh.name = name;
-    mesh.geometryIndex = m_Geometry.size();
-    mesh.primitive.resize(geometry.primitive.size());
-    m_Geometry.push_back(std::move(geometry));
-    m_LoadedMeshes.push_back(std::move(mesh));
-    return true;
-}
-// The URDF importer loads the visuals it writes, and SceneSerializer (tests/scripting)
-// a model a scene declares. Neither harness looks at the result: tests/gltf loads models.
-bool Model::loadModel(const std::filesystem::path&, const ModelLoadOptions&)
-{
-    return false;
-}
-Model::~Model()
-{
-    // Real dtor destroys GPU buffers via the device; headless tests never
-    // load a model, so releasing the CPU-side vectors is enough.
-    m_LoadedMeshes.clear();
-    m_LoadedMaterials.clear();
-    m_Nodes.clear();
-    m_RootNodes.clear();
-    m_NodeToMesh.clear();
-}
 } // namespace UHE::RD3d
 
 // ---- Audio: AudioSourceComponent voices are driven from the scene step. A

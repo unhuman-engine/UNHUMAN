@@ -144,9 +144,10 @@ own XML reader (`UHE/src/UHE/Core/Xml.h`, bounded in size and depth, fuzzed by
   the robot's frame, composed down the joint tree.
 - Axes convert as MuJoCo's do (`Physics/ZUp.h`): URDF `(x, y, z)` is the
   engine's `(x, z, -y)`, forward stays +X and a URDF yaw is a turn about +Y.
-- A link gets a rigid body with its first box, sphere or cylinder collision;
-  a collider's `Rotation` carries the collision's rpy (a wheel's cylinder on
-  its side). Colliders get friction 1, MuJoCo's default, since URDF has none.
+- A link gets a rigid body with the first of its collisions the importer can
+  build; a collider's `Rotation` carries the collision's rpy (a wheel's
+  cylinder on its side). Colliders get friction 1, MuJoCo's default, since
+  URDF has none.
   `<inertial>` gives the mass, the centre of mass and the diagonal of the
   tensor in the link frame (a warning when its products of inertia are not
   small).
@@ -156,18 +157,40 @@ own XML reader (`UHE/src/UHE/Core/Xml.h`, bounded in size and depth, fuzzed by
   named `world`), massless links welded to the base are static and a root
   link with mass is welded to the world.
 - Joints sit on the child with the child's frame as the joint frame:
-  revolute and continuous are hinges, prismatic a slider, fixed a weld,
+  revolute and continuous are hinges, prismatic a slider, planar a `Planar`
+  joint (Jolt's six-DOF constraint: free in the plane across the axis, fixed
+  out of it and in rotation, with no motor or encoder), fixed a weld,
   floating none. Limits are moved to hold the start pose, where the encoders
   read zero, and a hinge's to [-pi, pi], with a warning. `effort` is the
   motor's force limit and `<dynamics friction>` the joint friction.
-- Not imported, with a warning: mesh visuals and collisions, planar joints,
-  every collision after a link's first. Box, sphere and cylinder visuals are
-  glTF files written under the project's `Assets/Models/<robot>/`.
+- Meshes: binary and ASCII STL, Wavefront OBJ (any corner form, negative
+  indices, polygons split into fans) and glTF/GLB. `package://<pkg>/<path>`
+  finds a folder named `<pkg>` from the URDF's folder up (that folder itself
+  or a child of one), then in `ROS_PACKAGE_PATH`; `file://` and paths
+  relative to the URDF work too, and `scale` applies (0.001 for millimetre
+  STLs). The STL and OBJ readers (`UHE/src/UHE/AssetsManager/MeshFile.h`) are
+  bounded and fuzzed by `tests/fuzz/fuzz_mesh_file.cpp`; a malformed mesh
+  refuses the robot with the URDF's line and the place in the mesh file.
+  COLLADA is skipped with a warning naming the file.
+- Visuals are glTF files written under the project's `Assets/Models/<robot>/`:
+  box, sphere and cylinder as scaled unit shapes, STL and OBJ converted to
+  engine axes and flat-shaded. A glTF visual is drawn from its own file,
+  Y-up like the engine, scaled by its entity.
+- A mesh collision is written there too, its origin and scale applied, as
+  the own model of a `MeshCollider3DComponent` (`ModelPath`): Play reads its
+  geometry on the CPU, with or without a device, and nothing draws it. It is
+  a convex hull on a link that moves and triangles on a static one; a link's
+  centre of mass is measured from the hull's, as Jolt computes it.
+- Not imported, with a warning: COLLADA meshes, every collision after a
+  link's first, and mesh collisions when no model folder is given.
 - Acceptance: `tests/scene` imports a differential drive, checks its poses,
   axes, masses and joints, drives it forward along +X and turns it about +Y
   with its wheel motors, and moves a URDF arm's shoulder with a position
   motor; malformed files (missing links, cycles, two roots, non-numbers) are
-  refused with their line.
+  refused with their line. A robot of STL, OBJ and glTF meshes in a package
+  rests on its mesh colliders at the height they imply, with and without a
+  device; broken meshes are refused with where they break; a planar joint
+  slides a puck in its plane and holds it there, unturned.
 
 ## Determinism, because training depends on it
 

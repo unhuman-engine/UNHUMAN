@@ -594,8 +594,9 @@ struct UHE_API RigidBody3DComponent
  * Built when Play starts, from the poses then (Physics::CreateJoints): the
  * anchor and axis are in this entity's space. Hinges and sliders take limits,
  * friction and a motor that scripts drive (SetJointMotor) and read back like
- * an encoder (GetJointPosition, GetJointVelocity). Angles are radians,
- * distances metres, torques N·m, forces N.
+ * an encoder (GetJointPosition, GetJointVelocity). A planar joint has no
+ * single position for an encoder or a motor to act on: it takes neither, nor
+ * limits. Angles are radians, distances metres, torques N·m, forces N.
  */
 struct UHE_API Joint3DComponent
 {
@@ -605,6 +606,7 @@ struct UHE_API Joint3DComponent
         Hinge,     ///< revolute: rotation about Axis
         Slider,    ///< prismatic: translation along Axis
         Ball,      ///< spherical: rotation about Anchor
+        Planar,    ///< translation in the plane through Anchor perpendicular to Axis, no rotation
     };
     enum class MotorMode
     {
@@ -621,7 +623,7 @@ struct UHE_API Joint3DComponent
     bool LimitsEnabled = false;
     float LimitMin = -1.0f; ///< hinge: radians in [-pi, 0]; slider: metres
     float LimitMax = 1.0f;  ///< hinge: radians in [0, pi]; slider: metres
-    float Friction = 0.0f;  ///< hinge: N·m, slider: N, resisting any motion
+    float Friction = 0.0f;  ///< hinge: N·m, slider and planar: N, resisting any motion
 
     MotorMode Motor = MotorMode::Off;
     float MotorTarget = 0.0f;
@@ -701,7 +703,7 @@ struct UHE_API CylinderCollider3DComponent
 };
 
 /**
- * @brief A collider shaped like the entity's own Model3DComponent.
+ * @brief A collider shaped like a model: the entity's own Model3DComponent, or the one ModelPath names.
  *
  * Built in Play from every mesh of the model, placed by its node transforms
  * and scaled by the entity's scale. Convex wraps the vertices in a hull, which
@@ -710,6 +712,9 @@ struct UHE_API CylinderCollider3DComponent
  */
 struct UHE_API MeshCollider3DComponent
 {
+    /// A model to collide as instead of the entity's own, never drawn (an
+    /// imported robot's collision mesh). Play reads its geometry on the CPU.
+    std::string ModelPath;
     bool Convex = true;
 
     float Friction = 0.2f;

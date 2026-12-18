@@ -219,6 +219,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
     {
         const auto& meshCollider = entity.GetComponent<MeshCollider3DComponent>();
         out << YAML::Key << "MeshCollider3DComponent" << YAML::BeginMap;
+        out << YAML::Key << "ModelPath" << YAML::Value << meshCollider.ModelPath;
         out << YAML::Key << "Convex" << YAML::Value << meshCollider.Convex;
         out << YAML::Key << "Friction" << YAML::Value << meshCollider.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << meshCollider.Restitution;
@@ -494,7 +495,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
     if (entity.HasComponent<Joint3DComponent>())
     {
         const auto& joint = entity.GetComponent<Joint3DComponent>();
-        static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
+        static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
         static constexpr const char* kMotors[] = {"Off", "Velocity", "Position"};
         out << YAML::Key << "Joint3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Type" << YAML::Value << kTypes[static_cast<int>(joint.Type)];
@@ -1190,6 +1191,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         if (auto meshColliderNode = entityNode["MeshCollider3DComponent"])
         {
             auto& meshCollider = entity.AddComponent<MeshCollider3DComponent>();
+            ReadOptional(meshColliderNode, "ModelPath", meshCollider.ModelPath);
             ReadOptional(meshColliderNode, "Convex", meshCollider.Convex);
             ReadOptional(meshColliderNode, "Friction", meshCollider.Friction);
             ReadOptional(meshColliderNode, "Restitution", meshCollider.Restitution);
@@ -1482,9 +1484,9 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             std::string motor = "Off";
             ReadOptional(jointNode, "Type", type);
             ReadOptional(jointNode, "Motor", motor);
-            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
+            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
             static constexpr const char* kMotors[] = {"Off", "Velocity", "Position"};
-            for (int i = 0; i < 4; ++i)
+            for (size_t i = 0; i < std::size(kTypes); ++i)
                 if (type == kTypes[i])
                     joint.Type = static_cast<Joint3DComponent::JointType>(i);
             for (int i = 0; i < 3; ++i)

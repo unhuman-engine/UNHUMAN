@@ -1127,9 +1127,14 @@ end
             cylinder.Restitution = 0.25f;
             Entity rock = source->CreateEntity("Rock");
             auto& mesh = rock.AddComponent<MeshCollider3DComponent>();
+            mesh.ModelPath = "Models/robot/rock_collision.gltf";
             mesh.Convex = false;
             mesh.Friction = 0.6f;
             mesh.Restitution = 0.1f;
+            auto& glide = rock.AddComponent<Joint3DComponent>();
+            glide.Type = Joint3DComponent::JointType::Planar;
+            glide.Axis = {0.0f, 0.0f, 1.0f};
+            glide.Friction = 2.5f;
             SceneSerializer(source).Serialize(path);
         }
         Ref<Scene> loaded = CreateRef<Scene>();
@@ -1151,9 +1156,13 @@ end
         for (auto handle : registry.view<MeshCollider3DComponent>())
         {
             const auto& mesh = registry.get<MeshCollider3DComponent>(handle);
-            rockMatches = !mesh.Convex && mesh.Friction == 0.6f && mesh.Restitution == 0.1f;
+            const auto* glide = registry.try_get<Joint3DComponent>(handle);
+            rockMatches = mesh.ModelPath == "Models/robot/rock_collision.gltf" && !mesh.Convex &&
+                          mesh.Friction == 0.6f && mesh.Restitution == 0.1f && glide != nullptr &&
+                          glide->Type == Joint3DComponent::JointType::Planar &&
+                          glide->Axis == glm::vec3(0.0f, 0.0f, 1.0f) && glide->Friction == 2.5f;
         }
-        check(rockMatches, "the mesh collider comes back as saved");
+        check(rockMatches, "the mesh collider, its own model and a planar joint come back as saved");
 
         // Written before these fields existed, plus sizes no shape can have.
         const std::string legacyPath = (g_ScriptDir / "colliders-legacy.unhuman").string();
@@ -1198,9 +1207,9 @@ Entities:
                   oldCylinder->Friction == cylinderDefaults.Friction && oldCylinder->Rotation == glm::vec3(0.0f),
               "a cylinder with a negative radius and no height loads with the default size, unrotated");
         const auto* oldMesh = old ? old.TryGetComponent<MeshCollider3DComponent>() : nullptr;
-        check(oldMesh != nullptr && oldMesh->Convex == meshDefaults.Convex &&
+        check(oldMesh != nullptr && oldMesh->ModelPath.empty() && oldMesh->Convex == meshDefaults.Convex &&
                   oldMesh->Friction == meshDefaults.Friction,
-              "an empty mesh collider loads with the defaults");
+              "an empty mesh collider loads with the defaults, colliding as the entity's own model");
         const auto* flatBody = flat ? flat.TryGetComponent<RigidBody3DComponent>() : nullptr;
         check(flatBody != nullptr && !flatBody->OverrideInertia && flatBody->Inertia == bodyDefaults.Inertia,
               "an inertia override with a zero moment is dropped");

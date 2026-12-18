@@ -2215,8 +2215,16 @@ void Scene::OnRuntimeStart()
                 convex = true;
             }
             const auto* model = m_registry.try_get<Model3DComponent>(entity);
-            shape = CreateModelShape(model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr, scale,
-                                     convex, name);
+            const RD3d::Model* geometry = model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr;
+            RD3d::Model own;
+            if (!mc.ModelPath.empty())
+            {
+                // Never drawn, so only its geometry is read, with or without a device.
+                RD3d::ModelLoadOptions load;
+                load.upload = false;
+                geometry = own.loadModel(mc.ModelPath, load) ? &own : nullptr;
+            }
+            shape = CreateModelShape(geometry, scale, convex, name);
             friction = mc.Friction;
             restitution = mc.Restitution;
         }

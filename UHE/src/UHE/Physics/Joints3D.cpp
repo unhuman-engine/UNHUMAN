@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include "UHE/Physics/PhysicsSystem3D.h"
@@ -199,6 +200,21 @@ void CreateJoints(Scene& scene)
             {
                 JPH::PointConstraintSettings settings;
                 settings.mPoint1 = settings.mPoint2 = anchor;
+                constraint = bodies->CreateConstraint(&settings, other, self);
+                break;
+            }
+            case Joint3DComponent::JointType::Planar:
+            {
+                // The frame's X is the plane's normal: Y and Z, which span the plane, stay free.
+                using Axis = JPH::SixDOFConstraintSettings::EAxis;
+                JPH::SixDOFConstraintSettings settings;
+                settings.mPosition1 = settings.mPosition2 = anchor;
+                settings.mAxisX1 = settings.mAxisX2 = axis;
+                settings.mAxisY1 = settings.mAxisY2 = normal;
+                for (const Axis fixed : {Axis::TranslationX, Axis::RotationX, Axis::RotationY, Axis::RotationZ})
+                    settings.MakeFixedAxis(fixed);
+                settings.mMaxFriction[Axis::TranslationY] = settings.mMaxFriction[Axis::TranslationZ] =
+                    std::max(joint.Friction, 0.0f);
                 constraint = bodies->CreateConstraint(&settings, other, self);
                 break;
             }

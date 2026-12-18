@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ fuzz_cooked_container, fuzz_cooked_model, fuzz_ktx2, fuzz_websocket, fuzz_xml ]
+        target: [ fuzz_cooked_container, fuzz_cooked_model, fuzz_ktx2, fuzz_websocket, fuzz_xml, fuzz_mesh_file ]
     steps:
       - uses: actions/checkout@v4
         with:

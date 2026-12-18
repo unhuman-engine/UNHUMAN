@@ -2,6 +2,8 @@
 
 #include <array>
 #include <filesystem>
+#include <glm/glm.hpp>
+#include <span>
 #include <string>
 #include "UHE/Core/Core.h"
 
@@ -29,4 +31,23 @@ enum class PrimitiveShape : u8
  */
 UHE_API bool WritePrimitiveGltf(const std::filesystem::path& path, PrimitiveShape shape,
                                 const std::array<float, 4>& baseColor, float roughness, std::string* error = nullptr);
+
+/// @brief How WriteMeshGltf gives a mesh its normals.
+enum class MeshShading : u8
+{
+    Smooth, ///< the vertices as given, shared between triangles, each normal area-weighted over them
+    Flat,   ///< three vertices of its own per triangle, with its face normal, as CAD parts are drawn
+};
+
+/**
+ * @brief Writes a triangle mesh as WritePrimitiveGltf writes a shape, with 32-bit indices.
+ *
+ * \p indices holds three per triangle into \p positions, counter-clockwise
+ * seen from outside. UVs are zero: the mesh is coloured by its material.
+ *
+ * @return false (with \p error set) when a file cannot be written.
+ */
+UHE_API bool WriteMeshGltf(const std::filesystem::path& path, std::span<const glm::vec3> positions,
+                           std::span<const u32> indices, MeshShading shading, const std::array<float, 4>& baseColor,
+                           float roughness, std::string* error = nullptr);
 } // namespace UHE
