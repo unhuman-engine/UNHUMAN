@@ -71,7 +71,7 @@ python examples/train_hover.py --save hover.npz   # about five minutes on 6 work
 python examples/train_hover.py --play hover.npz   # mean return and final distance over 10 fixed targets
 ```
 
-With the defaults (50 iterations, 32 directions, seed 0) the drone ends 0.07 m
+With the defaults (50 iterations, 32 directions, seed 0) the drone ends 0.16 m
 from its target on average, against 2.6 m for the constant hover command,
 which never leaves the pad. A run depends only on `--seed`. Training episodes
 start in the air (`reset(options={"start_height": 2.5})`); on the pad, staying
