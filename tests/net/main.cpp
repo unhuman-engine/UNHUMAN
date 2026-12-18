@@ -3,6 +3,8 @@
 // clients on 127.0.0.1 (a port the system picks) exchanging messages, a raw
 // socket breaking the protocol on purpose, and both close directions.
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <iostream>

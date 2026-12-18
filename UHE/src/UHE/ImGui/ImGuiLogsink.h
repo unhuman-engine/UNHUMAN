@@ -1,13 +1,6 @@
 #pragma once
-// Not uhepch.h: Log.h includes this header, and every test harness includes
-// Log.h, so the precompiled header's <Windows.h> leaked its macros (min, max,
-// small) into code that never asked for them.
-#include <chrono>
-#include <cstdio>
-#include <ctime>
+#include "uhepch.h"
 #include <mutex>
-#include <string>
-#include <vector>
 #include "spdlog/details/os.h"
 #include "spdlog/sinks/base_sink.h"
 

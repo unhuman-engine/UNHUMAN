@@ -292,10 +292,11 @@ here. Follow them; if a rule is wrong, change it here first.
   Windows build, twice. `nearPlane`, `farPlane`, `closeTo`. The same goes for
   `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`,
   and `small`, which `rpcndr.h` defines as `char`: a test variable called
-  `small` failed only on MSVC. `uhepch.h` defines `NOMINMAX` before
-  `<Windows.h>`, and `Log.h`, which every test includes, stays clear of
-  `uhepch.h`: reordering its includes once dragged the whole of `<Windows.h>`
-  in ahead of basisu's `std::max`.
+  `small` failed only on MSVC. Engine headers that include `uhepch.h` (`Log.h`
+  through its sink, `Components.h`) bring `<Windows.h>` into every test, which
+  is why `uhepch.h` defines `NOMINMAX` first: without it the macros broke
+  basisu's `std::max` as soon as an include reorder put `<Windows.h>` ahead of
+  spdlog's lean one.
 - **Socket headers stay in `Net/Socket.cpp`, which skips the precompiled
   header.** `uhepch.h` includes `<Windows.h>`, which pulls in the old
   `winsock.h`; a `<winsock2.h>` after it redefines everything in it. Network
