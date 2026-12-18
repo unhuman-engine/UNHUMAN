@@ -100,6 +100,12 @@ jobs:
           grep -F "Lap 1:" server.log || { echo "The autopilot never finished a lap"; exit 1; }
           grep -F " 0 script error(s)" server.log || { echo "A script failed"; exit 1; }
           if grep -E "\[error\]" server.log; then echo "The server logged errors"; exit 1; fi
+          # A run is a function of its scene and its seed: a second process must
+          # end in the same state, bit for bit.
+          ./bin/Release-linux-x64/UHE_SERVER -project projects/SimulationDrone -seconds 40 > again.log 2>&1
+          first=$(grep -o "state hash [0-9a-f]*" server.log)
+          second=$(grep -o "state hash [0-9a-f]*" again.log)
+          [ -n "$first" ] && [ "$first" = "$second" ] || { echo "Two runs differ: '$first' vs '$second'"; exit 1; }
 
       # The C API (UHE/src/UHE/Sim/SimApi.h) from Python: the package loads
       # the libUHE just built, and its tests fly the drone scene generated above.
