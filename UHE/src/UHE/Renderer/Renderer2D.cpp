@@ -178,7 +178,7 @@ void Renderer2D::CreateShaderResources()
     auto& device = Renderer::GetDevice();
     ShaderCache& library = ShaderCache::Get();
 
-    const std::filesystem::path shaderDir = FileSystem::Get().GetRootPath() / "assets/shaders";
+    const std::filesystem::path shaderDir = FileSystem::Get().GetEngineAssetPath() / "shaders";
     const ShaderCache::Handle quadHandle = library.Load((shaderDir / "Texture.slang").string());
     const ShaderCache::Handle textHandle = library.Load((shaderDir / "Text.slang").string());
 

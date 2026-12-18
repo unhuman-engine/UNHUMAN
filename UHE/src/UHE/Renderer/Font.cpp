@@ -219,7 +219,7 @@ Ref<Font2D> Font2D::GetDefault()
 {
     if (!s_DefaultFont)
     {
-        s_DefaultFont = Get((FileSystem::Get().GetRootPath() / "assets/Inter/static/Inter_18pt-Bold.ttf").string());
+        s_DefaultFont = Get((FileSystem::Get().GetEngineAssetPath() / "Inter/static/Inter_18pt-Bold.ttf").string());
     }
     return s_DefaultFont;
 }

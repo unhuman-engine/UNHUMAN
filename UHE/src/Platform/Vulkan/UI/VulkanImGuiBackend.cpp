@@ -104,7 +104,7 @@ void VulkanImGuiLayer::UseSrgbShaders(ImGui_ImplVulkan_InitInfo& info, VkFormat 
         return; // a UNORM swapchain shows ImGui's sRGB colours as they are
 
     ShaderCache& library = ShaderCache::Get();
-    const auto path = FileSystem::Get().GetRootPath() / "assets/shaders/ImGuiSrgb.slang";
+    const auto path = FileSystem::Get().GetEngineAssetPath() / "shaders/ImGuiSrgb.slang";
     const ShaderCache::Shader* shader = library.Get(library.Load(path.string()));
     if (shader == nullptr || !StageWords(*shader, ShaderStage::Vertex, m_VertexSpirv) ||
         !StageWords(*shader, ShaderStage::Fragment, m_FragmentSpirv))

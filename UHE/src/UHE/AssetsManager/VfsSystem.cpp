@@ -64,7 +64,7 @@ std::vector<fs::path> Vfs::ResolveAll(std::string_view virtualPath) const
 
 void FileSystem::Initialize(const char* argv0)
 {
-    fs::path exePath = fs::absolute(argv0).parent_path();
+    fs::path exePath = fs::absolute(argv0).lexically_normal().parent_path();
     bool foundSourceAssets = false;
 
     // Unified asset discovery: prefer the marker matching the running binary,
@@ -76,9 +76,11 @@ void FileSystem::Initialize(const char* argv0)
     // An exported game (GameExporter marks its folder) uses the assets it
     // shipped with, even when it was exported somewhere inside a source tree.
     std::error_code ec;
-    if (fs::exists(exePath / GameExporter::kMarkerName, ec) && fs::is_directory(exePath / "assets", ec))
+    if (fs::exists(exePath / GameExporter::kMarkerName, ec) &&
+        fs::is_directory(exePath / GameExporter::kEngineFolderName, ec))
     {
         m_RootPath = exePath;
+        m_EngineAssetPath = exePath / GameExporter::kEngineFolderName;
         foundSourceAssets = true;
     }
     while (!foundSourceAssets && searchPath.has_parent_path())
@@ -88,6 +90,7 @@ void FileSystem::Initialize(const char* argv0)
             if (fs::exists(searchPath / marker / "assets"))
             {
                 m_RootPath = searchPath / marker;
+                m_EngineAssetPath = m_RootPath / "assets";
                 foundSourceAssets = true;
                 break;
             }
@@ -104,7 +107,8 @@ void FileSystem::Initialize(const char* argv0)
     if (!foundSourceAssets)
     {
         m_RootPath = exePath;
-        if (!fs::exists(m_RootPath / "assets"))
+        m_EngineAssetPath = m_RootPath / "assets";
+        if (!fs::exists(m_EngineAssetPath))
         {
             std::cerr << "[UHE::FileSystem] WARNING: 'assets' folder not found at: " << m_RootPath.string()
                       << std::endl;
@@ -112,7 +116,7 @@ void FileSystem::Initialize(const char* argv0)
     }
 
     // Mount the discovered root so Vfs::Resolve("game:/...") works everywhere.
-    Vfs::Get().Mount("game:", m_RootPath / "assets");
+    Vfs::Get().Mount("game:", m_EngineAssetPath);
 }
 
 std::string FileSystem::Resolve(const std::string& virtualPath)
@@ -127,7 +131,7 @@ std::string FileSystem::Resolve(const std::string& virtualPath)
         return resolved->string();
 
     // NOTE: Fallback to direct path concatenation if Vfs resolution produces no match.
-    return (m_RootPath / "assets" / virtualPath).string();
+    return (m_EngineAssetPath / virtualPath).string();
 }
 
 std::filesystem::path ResolveAssetPath(const std::string& path)

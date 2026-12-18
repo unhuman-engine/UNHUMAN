@@ -372,7 +372,7 @@ void Renderer3D::CreateShaderResources()
     auto& device = Renderer::GetDevice();
     ShaderCache& library = ShaderCache::Get();
 
-    const std::filesystem::path shaderDir = FileSystem::Get().GetRootPath() / "assets/shaders";
+    const std::filesystem::path shaderDir = FileSystem::Get().GetEngineAssetPath() / "shaders";
 
     // "no_entity_id" is Basic3D.slang with UHE_NO_ENTITY_ID: the swapchain pass has
     // a single colour attachment, and a fragment output with no matching

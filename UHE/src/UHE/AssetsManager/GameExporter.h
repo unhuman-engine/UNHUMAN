@@ -80,8 +80,10 @@ struct ExportReport
  * The folder it produces:
  * - `<Project name>[.exe]`: the runtime (UHE_RUNTIME), renamed, with every
  *   shared library next to it (Linux binaries find them through $ORIGIN);
- * - `assets/`: the engine assets the runtime itself loads (compiled shaders
- *   without their sources, icons, the default fonts) and those the scenes use;
+ * - `engine/` (kEngineFolderName): the engine assets the runtime itself loads
+ *   (compiled shaders without their sources, icons, the default fonts) and
+ *   those the scenes use. Not `assets/`: on a case-insensitive filesystem that
+ *   is the project's `Assets/`;
  * - `Project.uheproject` and `Assets/`: the manifest (written from the
  *   ProjectInfo given, saved or not) and the project assets
  *   the game references (CollectAssets), which the runtime finds next to its
@@ -135,6 +137,8 @@ public:
                                    const std::filesystem::path& out, ExportReport& report);
 
     static constexpr const char* kMarkerName = ".uhe-export";
+    /// The game's engine asset folder, found by FileSystem::Initialize next to the marker.
+    static constexpr const char* kEngineFolderName = "engine";
     /// Written by uhe_shaderc next to the sources it compiles (tools/shaderc/main.cpp).
     static constexpr const char* kShaderManifestName = "shaders.manifest";
 };

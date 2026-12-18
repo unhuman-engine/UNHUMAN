@@ -165,6 +165,12 @@ here. Follow them; if a rule is wrong, change it here first.
 - **Asset IDs come from `<project>/AssetRegistry.yaml`.** An export refreshes
   it and ships `Assets/AssetManifest.yaml`; commit the registry, or IDs differ
   per machine. A moved file keeps its ID through its content hash.
+- **Never name two folders apart by case alone.** An exported game keeps the
+  engine's assets in `engine/` (`GameExporter::kEngineFolderName`) next to the
+  project's `Assets/`; it once used `assets/`, which on Windows and macOS is the
+  same folder, so the two merged and a same-named file overwrote the other.
+  Engine asset paths come from `FileSystem::GetEngineAssetPath()`, never
+  `GetRootPath() / "assets"`.
 - **Cooking never touches the GPU.** It loads with `upload = false` and
   `keepTextureSources = true`; `uhe_export` links stubs that abort on any
   texture or buffer creation, so a change that makes cooking upload fails there.

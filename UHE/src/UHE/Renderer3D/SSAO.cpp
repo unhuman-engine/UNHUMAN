@@ -63,7 +63,7 @@ bool EnsureLoaded()
     if (s_SSAO.Loaded)
         return true;
     ShaderCache& library = ShaderCache::Get();
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/SSAO.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/SSAO.slang";
     s_SSAO.Handle = library.Load(path.string());
     if (!s_SSAO.ListenerRegistered)
     {

@@ -1486,12 +1486,12 @@ void Scene::RenderLightIcons(EditorCamera& camera, const std::unordered_map<entt
 
     if (!m_DirLightIcon)
     {
-        std::string dirPath = (FileSystem::Get().GetRootPath() / "assets/icon/directionLight.png").string();
+        std::string dirPath = (FileSystem::Get().GetEngineAssetPath() / "icon/directionLight.png").string();
         m_DirLightIcon = Texture2D::Create(dirPath);
     }
     if (!m_PointLightIcon)
     {
-        std::string pointPath = (FileSystem::Get().GetRootPath() / "assets/icon/pointLight.png").string();
+        std::string pointPath = (FileSystem::Get().GetEngineAssetPath() / "icon/pointLight.png").string();
         m_PointLightIcon = Texture2D::Create(pointPath);
     }
 

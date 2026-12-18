@@ -112,7 +112,7 @@ void RuntimeLayer::OnAttach()
     m_Height = window.GetHeight();
     if (!m_Project)
         return;
-    Project::Mount(*m_Project, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(*m_Project, FileSystem::Get().GetEngineAssetPath());
     // An export lists every asset with its stable ID (issue #45); a project run
     // from its own folder has no manifest and IDs are made as assets load.
     if (const auto manifest = m_Project->AssetPath / AssetCatalog::kManifestName; std::filesystem::exists(manifest))

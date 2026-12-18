@@ -71,7 +71,7 @@ bool EnsureLoaded()
     if (s_Sky.Reported)
         return false; // retried after the next reload
     ShaderCache& library = ShaderCache::Get();
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/Sky.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/Sky.slang";
     s_Sky.Handle = library.Load(path.string());
     if (!s_Sky.ListenerRegistered)
     {

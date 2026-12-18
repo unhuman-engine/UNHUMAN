@@ -83,7 +83,7 @@ bool EnsureLoaded()
     if (s_Water.Loaded)
         return true;
     ShaderCache& library = ShaderCache::Get();
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/Water.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/Water.slang";
     // Both loaded before either is fetched: a Load can grow the library and
     // move what an earlier Get pointed at.
     s_Water.Handle = library.Load(path.string());

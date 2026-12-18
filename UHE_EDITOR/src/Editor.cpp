@@ -129,10 +129,10 @@ void Editor::OnAttach()
                    selected.GetComponent<TagComponent>().Tag + " -> " + path);
         });
 
-    auto rootPath = FileSystem::Get().GetRootPath();
-    m_IconPlay = Texture2D::Create((rootPath / "assets/icon/play.png").string());
-    m_IconPause = Texture2D::Create((rootPath / "assets/icon/pause.png").string());
-    m_IconStop = Texture2D::Create((rootPath / "assets/icon/stop.png").string());
+    const std::filesystem::path& engineAssets = FileSystem::Get().GetEngineAssetPath();
+    m_IconPlay = Texture2D::Create((engineAssets / "icon/play.png").string());
+    m_IconPause = Texture2D::Create((engineAssets / "icon/pause.png").string());
+    m_IconStop = Texture2D::Create((engineAssets / "icon/stop.png").string());
 
     // An explicit -new-project or -project wins. Otherwise the most recent project that is still
     // on disk is reopened, so relaunching the editor lands back in the project
@@ -1193,7 +1193,7 @@ void Editor::SetProject(ProjectInfo info, bool starterScene)
     // "game:" -> the project's Assets folder, "engine:" -> the folder shipped
     // next to the binary. Mounting the project last keeps it ahead of the engine
     // assets, so a project can shadow an engine file by name.
-    Project::Mount(info, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(info, FileSystem::Get().GetEngineAssetPath());
 
     m_Project = std::move(info);
     m_ShowLauncher = false;
@@ -1671,7 +1671,7 @@ void Editor::ExportGame()
     options.OutputDir = folder;
     // The runtime is built next to the editor, into the same folder.
     options.RuntimeDir = CommandLine::GetExecutablePath().parent_path();
-    options.EngineAssets = FileSystem::Get().GetRootPath() / "assets";
+    options.EngineAssets = FileSystem::Get().GetEngineAssetPath();
     // The game loads cooked models, never glTF, with its images as KTX2.
     Cook::TextureCookOptions textures;
     textures.CacheDir = m_Project->RootPath / ".uhecache" / "textures"; // re-exports encode only what changed

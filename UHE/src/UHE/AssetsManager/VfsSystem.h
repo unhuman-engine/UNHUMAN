@@ -75,10 +75,14 @@ public:
     std::string Resolve(const std::string& virtualPath);
 
     const fs::path& GetRootPath() const { return m_RootPath; }
+    /// The engine's own assets (shaders, fonts, icons): `<root>/assets`, or
+    /// `<root>/engine` in an exported game (GameExporter::kEngineFolderName).
+    const fs::path& GetEngineAssetPath() const { return m_EngineAssetPath; }
 
 private:
     FileSystem() = default;
     std::filesystem::path m_RootPath;
+    std::filesystem::path m_EngineAssetPath;
 };
 
 /**

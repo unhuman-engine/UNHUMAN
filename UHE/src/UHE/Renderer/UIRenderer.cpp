@@ -85,7 +85,7 @@ bool EnsureLoaded()
     if (s_UI.Failed)
         return false;
     ShaderCache& library = ShaderCache::Get();
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/UI.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/UI.slang";
     s_UI.Handle = library.Load(path.string());
     if (!s_UI.ListenerRegistered)
     {

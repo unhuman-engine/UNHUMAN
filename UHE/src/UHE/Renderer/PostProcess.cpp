@@ -159,7 +159,7 @@ bool EnsureLoaded(Program& program, const char* name, u32 hostPushConstantSize)
     if (program.Loaded)
         return true;
     ShaderCache& library = ShaderCache::Get();
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders" / name;
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders" / name;
     program.Handle = library.Load(path.string());
     RegisterReloadListener();
     const ShaderCache::Shader* shader = library.Get(program.Handle);

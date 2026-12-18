@@ -31,7 +31,7 @@ std::unique_ptr<SimSession> SimSession::Open(const ProjectInfo& project, const s
                                              std::string& error, u64 seed)
 {
     // Before the scene is read: its models resolve through the mount.
-    Project::Mount(project, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(project, FileSystem::Get().GetEngineAssetPath());
 
     std::filesystem::path path = scenePath;
     if (path.empty())
@@ -67,7 +67,7 @@ SimSession::SimSession(ProjectInfo project, Ref<Scene> loaded, std::filesystem::
 
 void SimSession::MountProject() const
 {
-    Project::Mount(m_Project, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(m_Project, FileSystem::Get().GetEngineAssetPath());
 }
 
 void SimSession::Start(u64 seed)

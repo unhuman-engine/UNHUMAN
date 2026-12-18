@@ -472,7 +472,7 @@ void GameExporter::WriteAssetManifest(const ProjectInfo& project, const ExportOp
         }
     };
     add("project", out / Project::kAssetFolderName);
-    add("engine", out / "assets");
+    add("engine", out / kEngineFolderName);
 
     // A glTF that shipped as it is reads its buffers and images: those are its dependencies.
     std::vector<AssetCatalogEntry> entries = manifest.Entries();
@@ -480,7 +480,7 @@ void GameExporter::WriteAssetManifest(const ProjectInfo& project, const ExportOp
     {
         if (!entry.Stored.empty() || entry.Type != "model")
             continue;
-        const fs::path folder = entry.Root == "project" ? out / Project::kAssetFolderName : out / "assets";
+        const fs::path folder = entry.Root == "project" ? out / Project::kAssetFolderName : out / kEngineFolderName;
         if (const auto files = GltfExternalFiles(folder / entry.Path))
             for (const fs::path& file : *files)
                 if (const AssetCatalogEntry* dependency = manifest.FindByPath(
@@ -676,7 +676,8 @@ ExportReport GameExporter::Export(const ProjectInfo& project, const ExportOption
     // ── Assets: what the game references, or everything ──
     if (options.AllAssets)
     {
-        copy.Tree(options.EngineAssets, out / "assets", [](const fs::path& file) { return IsShaderSource(file); });
+        copy.Tree(options.EngineAssets, out / kEngineFolderName,
+                  [](const fs::path& file) { return IsShaderSource(file); });
         copy.Tree(project.AssetPath, out / Project::kAssetFolderName, [](const fs::path&) { return false; });
     }
     else
@@ -729,7 +730,7 @@ ExportReport GameExporter::Export(const ProjectInfo& project, const ExportOption
                 }
             };
             cookRoot(0, manifest.ProjectModelFiles, project.AssetPath, out / Project::kAssetFolderName);
-            cookRoot(1, manifest.EngineModelFiles, options.EngineAssets, out / "assets");
+            cookRoot(1, manifest.EngineModelFiles, options.EngineAssets, out / kEngineFolderName);
         }
         // Standalone images and WAVs (issue #45): what scenes and scripts name
         // directly ships cooked, so the game parses no PNG, JPEG or WAV. An
@@ -769,7 +770,7 @@ ExportReport GameExporter::Export(const ProjectInfo& project, const ExportOption
         for (const fs::path& file : manifest.EngineFiles)
         {
             if (!skipped[1].contains(file))
-                copy.File(options.EngineAssets / file, out / "assets" / file);
+                copy.File(options.EngineAssets / file, out / kEngineFolderName / file);
         }
         for (const fs::path& file : manifest.ProjectFiles)
         {

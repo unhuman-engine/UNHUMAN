@@ -483,13 +483,12 @@ bool DrawBreadcrumbBar(const std::vector<Crumb>& crumbs, float maxWidth, float p
 
 ContentBrowserPanel::ContentBrowserPanel()
 {
-    m_BaseDirectory = FileSystem::Get().GetRootPath() / "assets";
+    m_BaseDirectory = FileSystem::Get().GetEngineAssetPath();
     m_CurrentDirectory = m_BaseDirectory;
-    auto rootPath = FileSystem::Get().GetRootPath();
-    m_DirectoryIcon = Texture2D::Create((rootPath / "assets/icon/folder.png").string());
-    m_FileIcon = Texture2D::Create((rootPath / "assets/icon/file.png").string());
-    m_PngIcon = Texture2D::Create((rootPath / "assets/icon/png.png").string());
-    m_modelPng = Texture2D::Create((rootPath / "assets/icon/3dmodel.png").string());
+    m_DirectoryIcon = Texture2D::Create((m_BaseDirectory / "icon/folder.png").string());
+    m_FileIcon = Texture2D::Create((m_BaseDirectory / "icon/file.png").string());
+    m_PngIcon = Texture2D::Create((m_BaseDirectory / "icon/png.png").string());
+    m_modelPng = Texture2D::Create((m_BaseDirectory / "icon/3dmodel.png").string());
 }
 
 void ContentBrowserPanel::SetBaseDirectory(const std::filesystem::path& directory)

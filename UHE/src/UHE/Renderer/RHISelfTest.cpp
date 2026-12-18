@@ -309,7 +309,7 @@ void SelfTest::TestTimestamps()
 
 void SelfTest::TestCompute()
 {
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/RHISelfTest.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/RHISelfTest.slang";
     const ShaderCache::Handle handle = ShaderCache::Get().Load(path.string());
     const ShaderCache::Shader* shader = handle != 0 ? ShaderCache::Get().Get(handle) : nullptr;
     const ShaderStageBinary* stage = shader != nullptr ? shader->FindStage(ShaderStage::Compute) : nullptr;
@@ -603,7 +603,7 @@ RHISelfTestFrames::RHISelfTestFrames(RHI::RHIDevice& device) : m_State(new State
         UHE_CORE_INFO("[RHI-SELFTEST] skip async compute frames: the device has no push descriptors");
         return;
     }
-    const std::filesystem::path path = FileSystem::Get().GetRootPath() / "assets/shaders/RHISelfTestFill.slang";
+    const std::filesystem::path path = FileSystem::Get().GetEngineAssetPath() / "shaders/RHISelfTestFill.slang";
     const ShaderCache::Handle handle = ShaderCache::Get().Load(path.string());
     const ShaderCache::Shader* shader = handle != 0 ? ShaderCache::Get().Get(handle) : nullptr;
     const ShaderStageBinary* stage = shader != nullptr ? shader->FindStage(ShaderStage::Compute) : nullptr;
