@@ -36,7 +36,10 @@ with Session("projects/SimulationDrone", seed=1) as sim:
 
 A session also casts rays from an entity (`raycast`), scans like a lidar
 (`lidar`, a `(channels, beams)` array of ranges), drives and reads joint
-motors (`set_joint_motor`, `joint_state`), and hashes the whole scene state
+motors (`set_joint_motor`, `joint_state`), teleports bodies (`set_pose`,
+`set_velocity`), randomizes mass, friction, restitution and gravity until the
+next reset (`set_mass`, `set_friction`, `set_restitution`, `set_gravity`),
+and hashes the whole scene state
 (`state_hash`): the same scene, seed and inputs always give the same hash.
 
 ## Environments

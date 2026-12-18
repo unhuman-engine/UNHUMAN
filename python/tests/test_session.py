@@ -50,6 +50,31 @@ def test_a_force_acts_for_one_tick(drone_project):
         assert sim.body_state(drone).linear_velocity[1] < climbing
 
 
+def test_teleport_and_randomization_last_until_reset(drone_project):
+    with Session(drone_project) as sim:
+        drone = sim.find("Drone")
+        sim.set_script_enabled(drone, False)
+        pad = sim.body_state(drone).position
+        sim.set_gravity((0, 0, 0))
+        sim.set_pose(drone, pad + np.array([0.0, 5.0, 0.0]))
+        sim.set_velocity(drone, angular=(0, 1.0, 0))
+        sim.step(60)
+        state = sim.body_state(drone)
+        assert state.position[1] == pytest.approx(pad[1] + 5.0, abs=1e-3), "nothing pulls it down"
+        assert state.angular_velocity[1] == pytest.approx(np.exp(-0.4 * 60 * sim.fixed_step), rel=0.02)
+        sim.set_mass(drone, 2.0)
+        with pytest.raises(UheError, match="no running dynamic 3D body"):
+            sim.set_mass(sim.find("Launch Pad"), 2.0)
+        with pytest.raises(UheError, match="positive"):
+            sim.set_mass(drone, -1.0)
+
+        sim.reset(0)
+        sim.set_script_enabled(drone, False)
+        assert np.array_equal(sim.body_state(drone).position, pad)
+        sim.step(1)
+        assert sim.imu(drone)[0][1] == pytest.approx(9.81, abs=0.05), "the reset brought gravity back"
+
+
 def test_reset_replays_the_same_run(drone_project):
     with Session(drone_project) as sim:
         sim.step(600)

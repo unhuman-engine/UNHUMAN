@@ -80,6 +80,19 @@ UHE_SIM_API int uhe_body_state(UheSession* session, uint64_t entity, float out[1
 /* A world-space force (N) or torque (N·m) for the next tick. */
 UHE_SIM_API int uhe_apply_force(UheSession* session, uint64_t entity, float x, float y, float z);
 UHE_SIM_API int uhe_apply_torque(UheSession* session, uint64_t entity, float x, float y, float z);
+/* Teleports the body to pose[7] = position[3], rotation quaternion[4] (x, y, z, w), world space. */
+UHE_SIM_API int uhe_set_body_pose(UheSession* session, uint64_t entity, const float pose[7]);
+/* Sets velocity[6] = linear[3] (m/s), angular[3] (rad/s), world space. */
+UHE_SIM_API int uhe_set_body_velocity(UheSession* session, uint64_t entity, const float velocity[6]);
+/*
+ * Domain randomization, until the next uhe_reset: a dynamic body's mass (kg,
+ * inertia scaled with it), a body's friction (>= 0) and restitution (0 to 1),
+ * the world's gravity (m/s^2, which the IMUs follow).
+ */
+UHE_SIM_API int uhe_set_body_mass(UheSession* session, uint64_t entity, float mass);
+UHE_SIM_API int uhe_set_body_friction(UheSession* session, uint64_t entity, float friction);
+UHE_SIM_API int uhe_set_body_restitution(UheSession* session, uint64_t entity, float restitution);
+UHE_SIM_API int uhe_set_gravity(UheSession* session, float x, float y, float z);
 /* An IMU fixed to the body, body frame: specific force[3] (m/s^2, +9.81 up at rest), angular velocity[3]. */
 UHE_SIM_API int uhe_imu(UheSession* session, uint64_t entity, float out[6]);
 

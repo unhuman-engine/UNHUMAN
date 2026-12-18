@@ -542,6 +542,50 @@ end
         check(engine.ErroredInstanceCount() == 0, "the call on an entity without a body did not error");
     }
 
+    section("moving a body from a script");
+    {
+        // A box resting on the floor is put 4 m up: the body goes with it,
+        // instead of the next tick snapping the entity back to the floor.
+        const std::string script = WriteScript("lift.lua", R"(
+function OnCreate(self)
+    self.ticks = 0
+end
+
+function OnUpdate(self, dt)
+    self.ticks = self.ticks + 1
+    if self.ticks == 120 then
+        self:SetPosition(1, 4, 0)
+    elseif self.ticks == 122 then
+        local at = self:GetPosition()
+        Find("Report"):SetText(string.format("%.3f %.3f", at.x, at.y))
+    end
+end
+)");
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity floor = scene->CreateEntity("Floor");
+        floor.GetComponent<TransformComponent>().Translation = {0.0f, -0.5f, 0.0f};
+        floor.AddComponent<RigidBody3DComponent>();
+        floor.AddComponent<BoxCollider3DComponent>().HalfExtent = {5.0f, 0.5f, 5.0f};
+        Entity box = SpawnScripted(*scene, "Box", script);
+        box.GetComponent<TransformComponent>().Translation = {0.0f, 0.5f, 0.0f};
+        box.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Dynamic;
+        box.AddComponent<BoxCollider3DComponent>();
+        Entity report = scene->CreateEntity("Report");
+        report.AddComponent<UITextComponent>();
+
+        Start(*scene);
+        Step(*scene, 1.0f / 120.0f, 123);
+        const std::string text = report.GetComponent<UITextComponent>().Text;
+        std::cout << "  two ticks after SetPosition: " << text << "\n";
+        float x = NAN, y = NAN;
+        std::istringstream fields(text);
+        const bool parsed = static_cast<bool>(fields >> x >> y);
+        check(parsed && std::abs(x - 1.0f) < 1e-3f && y > 3.9f && y < 4.0f,
+              "SetPosition moves a resting body, which then falls from where it was put");
+        ScriptEngine::Get().OnSceneStop(*scene);
+        scene->OnRuntimeStop();
+    }
+
     section("contact hooks");
     {
         // Every hook appends a line to the report, from its own side of the contact.

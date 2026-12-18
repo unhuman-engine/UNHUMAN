@@ -1135,6 +1135,91 @@ static void TestLidar()
     CHECK(!Physics::ScanLidar(*scene, id, ring, ranges).has_value(), "a stopped scene has nothing to scan");
 }
 
+/// Teleporting a body and changing its physical properties mid-run.
+static void TestBodyControl()
+{
+    std::cout << "TestBodyControl\n";
+    constexpr int kSecond = 120; // the engine's tick rate when a scene sets none
+    const auto id = [](Entity e) { return static_cast<u32>(static_cast<entt::entity>(e)); };
+    const auto makeBox = [](Ref<Scene>& scene, const char* name, const glm::vec3& at)
+    {
+        Entity box = scene->CreateEntity(name);
+        box.GetComponent<TransformComponent>().Translation = at;
+        MakeDynamic(box);
+        box.AddComponent<BoxCollider3DComponent>().HalfExtent = glm::vec3(0.5f);
+        return box;
+    };
+
+    {
+        auto scene = CreateRef<Scene>();
+        Entity floor = MakeFloor(scene);
+        Entity box = makeBox(scene, "Box", {0.0f, 0.5f, 0.0f});
+        scene->OnRuntimeStart();
+        for (int i = 0; i < 2 * kSecond; ++i)
+            scene->StepSimulation();
+        // Asleep by now: a pose written only to the transform would leave the body behind.
+        CHECK(Physics::SetBodyPose(*scene, id(box), {3.0f, 2.0f, 0.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+              "a running body can be teleported");
+        CHECK(box.GetComponent<TransformComponent>().Translation == glm::vec3(3.0f, 2.0f, 0.0f),
+              "its transform moves with it at once");
+        const auto hit = Physics::CastRay(*scene, {3.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f);
+        CHECK(hit && hit->Entity == id(box) && std::abs(hit->Distance - 2.5f) < 1e-3f,
+              "a ray finds the body where it was put, before any tick");
+        for (int i = 0; i < kSecond; ++i)
+            scene->StepSimulation();
+        const glm::vec3 landed = box.GetComponent<TransformComponent>().Translation;
+        CHECK(std::abs(landed.x - 3.0f) < 0.01f && std::abs(landed.y - 0.5f) < 0.01f,
+              "it falls from there and lands on the floor below");
+        CHECK(!Physics::SetBodyMass(*scene, id(floor), 5.0f), "a static body has no mass to set");
+        CHECK(!Physics::SetBodyMass(*scene, id(box), 0.0f), "a mass of zero is refused");
+        scene->OnRuntimeStop();
+    }
+
+    {
+        // With no gravity, the same push moves four times the mass a quarter as fast.
+        auto scene = CreateRef<Scene>();
+        Entity light = makeBox(scene, "Light", {-2.0f, 2.0f, 0.0f});
+        Entity heavy = makeBox(scene, "Heavy", {2.0f, 2.0f, 0.0f});
+        scene->OnRuntimeStart();
+        Physics::SetGravity(*scene, glm::vec3(0.0f));
+        CHECK(Physics::SetBodyMass(*scene, id(heavy), 4.0f), "a dynamic body takes a new mass");
+        for (int i = 0; i < 10; ++i)
+        {
+            Physics::AddForce(*scene, id(light), {0.0f, 0.0f, 8.0f});
+            Physics::AddForce(*scene, id(heavy), {0.0f, 0.0f, 8.0f});
+            scene->StepSimulation();
+        }
+        const float vLight = Physics::GetBodyState(*scene, id(light))->LinearVelocity.z;
+        const float vHeavy = Physics::GetBodyState(*scene, id(heavy))->LinearVelocity.z;
+        CHECK(vLight > 0.0f && std::abs(vHeavy * 4.0f - vLight) < 1e-3f, "the heavier body gains a quarter the speed");
+        const auto imu = Physics::ReadImu(*scene, id(light));
+        CHECK(std::abs(light.GetComponent<TransformComponent>().Translation.y - 2.0f) < 1e-4f && imu &&
+                  std::abs(imu->SpecificForce.y) < 1e-3f,
+              "with gravity off nothing falls, and the IMU no longer reads 9.81 up");
+        scene->OnRuntimeStop();
+    }
+
+    {
+        // Two boxes slide off at 3 m/s; the one with no friction keeps going.
+        auto scene = CreateRef<Scene>();
+        MakeFloor(scene);
+        Entity rough = makeBox(scene, "Rough", {-2.0f, 0.5f, 0.0f});
+        Entity slick = makeBox(scene, "Slick", {2.0f, 0.5f, 0.0f});
+        scene->OnRuntimeStart();
+        CHECK(Physics::SetBodyFriction(*scene, id(slick), 0.0f) && Physics::SetBodyFriction(*scene, id(rough), 1.0f),
+              "friction can be set per body");
+        Physics::SetLinearVelocity(*scene, id(rough), {0.0f, 0.0f, 3.0f});
+        Physics::SetLinearVelocity(*scene, id(slick), {0.0f, 0.0f, 3.0f});
+        for (int i = 0; i < kSecond; ++i)
+            scene->StepSimulation();
+        const float roughZ = rough.GetComponent<TransformComponent>().Translation.z;
+        const float slickZ = slick.GetComponent<TransformComponent>().Translation.z;
+        std::cout << "  after a second: rough at z " << roughZ << ", slick at z " << slickZ << "\n";
+        CHECK(roughZ < 1.5f && slickZ > 2.9f, "the slick box slides on, the rough one stops short");
+        scene->OnRuntimeStop();
+    }
+}
+
 /// Cylinder and mesh colliders, checked by how the bodies move.
 static void TestColliderShapes()
 {
@@ -1569,6 +1654,7 @@ int main()
     TestColliderShapes();
     TestMassProperties();
     TestLidar();
+    TestBodyControl();
     TestHierarchy();
     TestRecursiveDestroy();
     TestScriptLifetime();

@@ -464,6 +464,70 @@ bool SetAngularVelocity(Scene& scene, u32 entity, const glm::vec3& velocity)
     return true;
 }
 
+bool SetBodyPose(Scene& scene, u32 entity, const glm::vec3& position, const glm::quat& rotation)
+{
+    entt::registry& registry = scene.GetRegistry();
+    const auto handle = static_cast<entt::entity>(entity);
+    const JPH::BodyID body = BodyOf(registry, handle);
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    const glm::quat unit = glm::normalize(rotation);
+    bodies->SetPositionAndRotation(body, JPH::RVec3(position.x, position.y, position.z),
+                                   JPH::Quat(unit.x, unit.y, unit.z, unit.w), JPH::EActivation::Activate);
+    // A body's transform holds its world pose, as the tick writes it back.
+    // Angles that already describe the rotation are kept as the caller wrote
+    // them, rather than replaced by an equivalent triple.
+    auto& transform = registry.get<TransformComponent>(handle);
+    transform.Translation = position;
+    if (std::abs(glm::dot(glm::quat(transform.Rotation), unit)) < 1.0f - 1e-6f)
+        transform.Rotation = glm::eulerAngles(unit);
+    return true;
+}
+
+bool SetBodyMass(Scene& scene, u32 entity, float mass)
+{
+    entt::registry& registry = scene.GetRegistry();
+    const auto handle = static_cast<entt::entity>(entity);
+    const JPH::BodyID body = BodyOf(registry, handle);
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    if (body.IsInvalid() || world == nullptr || !(mass > 0.0f) || !std::isfinite(mass))
+        return false;
+    JPH::BodyLockWrite lock(world->GetBodyLockInterface(), body);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic())
+        return false;
+    lock.GetBody().GetMotionProperties()->ScaleToMass(mass);
+    registry.get<RigidBody3DComponent>(handle).Mass = mass;
+    return true;
+}
+
+bool SetBodyFriction(Scene& scene, u32 entity, float friction)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr || !(friction >= 0.0f))
+        return false;
+    bodies->SetFriction(body, friction);
+    return true;
+}
+
+bool SetBodyRestitution(Scene& scene, u32 entity, float restitution)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr || !(restitution >= 0.0f && restitution <= 1.0f))
+        return false;
+    bodies->SetRestitution(body, restitution);
+    return true;
+}
+
+void SetGravity(Scene& scene, const glm::vec3& gravity)
+{
+    // ReadImu subtracts the settings' gravity: both change together.
+    scene.GetPhysicsSettings().Gravity = gravity;
+    scene.GetPhysicsSystem3D().SetGravity(gravity);
+}
+
 std::optional<ImuReading> ReadImu(Scene& scene, u32 entity)
 {
     const std::optional<BodyState> state = GetBodyState(scene, entity);

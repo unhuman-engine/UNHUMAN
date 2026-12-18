@@ -102,6 +102,32 @@ class Session:
     def apply_torque(self, entity, torque):
         _check(self._lib.uhe_apply_torque(self._handle, entity, *map(float, torque)))
 
+    def set_pose(self, entity, position, rotation=(0.0, 0.0, 0.0, 1.0)):
+        """Teleports a body: world position and quaternion (x, y, z, w). It keeps its velocity."""
+        self._floats[0:7] = [*map(float, position), *map(float, rotation)]
+        _check(self._lib.uhe_set_body_pose(self._handle, entity, self._floats))
+
+    def set_velocity(self, entity, linear=(0.0, 0.0, 0.0), angular=(0.0, 0.0, 0.0)):
+        """World-space linear (m/s) and angular (rad/s) velocity."""
+        self._floats[0:6] = [*map(float, linear), *map(float, angular)]
+        _check(self._lib.uhe_set_body_velocity(self._handle, entity, self._floats))
+
+    # Domain randomization: each lasts until the next reset.
+
+    def set_mass(self, entity, mass):
+        """A dynamic body's mass in kg; its inertia scales with it."""
+        _check(self._lib.uhe_set_body_mass(self._handle, entity, mass))
+
+    def set_friction(self, entity, friction):
+        _check(self._lib.uhe_set_body_friction(self._handle, entity, friction))
+
+    def set_restitution(self, entity, restitution):
+        _check(self._lib.uhe_set_body_restitution(self._handle, entity, restitution))
+
+    def set_gravity(self, gravity):
+        """World gravity in m/s^2; the IMUs read against it."""
+        _check(self._lib.uhe_set_gravity(self._handle, *map(float, gravity)))
+
     def imu(self, entity):
         """(specific force, angular velocity), both (3,) in the body's frame."""
         _check(self._lib.uhe_imu(self._handle, entity, self._floats))

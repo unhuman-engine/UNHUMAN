@@ -404,6 +404,13 @@ std::string DescribeEntity(Scene& scene, entt::entity handle)
     }
     return "<entity>";
 }
+
+/// A running 3D body puts its entity back where the body is on the next tick:
+/// a script that moves the entity moves the body with it.
+void MoveBody(Scene& scene, entt::entity handle, const TransformComponent& transform)
+{
+    Physics::SetBodyPose(scene, static_cast<u32>(handle), transform.Translation, glm::quat(transform.Rotation));
+}
 } // namespace
 
 namespace
@@ -913,7 +920,9 @@ void BindApi(ScriptEngine::Impl& impl)
                              Entity entity{handle, scene};
                              if (entity.HasComponent<TransformComponent>())
                              {
-                                 entity.GetComponent<TransformComponent>().Translation = {x, y, z};
+                                 auto& transform = entity.GetComponent<TransformComponent>();
+                                 transform.Translation = {x, y, z};
+                                 MoveBody(*scene, handle, transform);
                              }
                          });
 
@@ -1103,7 +1112,9 @@ void BindApi(ScriptEngine::Impl& impl)
                              Entity entity{handle, scene};
                              if (entity.HasComponent<TransformComponent>())
                              {
-                                 entity.GetComponent<TransformComponent>().Translation += glm::vec3(dx, dy, dz);
+                                 auto& transform = entity.GetComponent<TransformComponent>();
+                                 transform.Translation += glm::vec3(dx, dy, dz);
+                                 MoveBody(*scene, handle, transform);
                              }
                          });
 
@@ -1137,7 +1148,9 @@ void BindApi(ScriptEngine::Impl& impl)
                              Entity entity{handle, scene};
                              if (entity.HasComponent<TransformComponent>())
                              {
-                                 entity.GetComponent<TransformComponent>().Rotation = {x, y, z};
+                                 auto& transform = entity.GetComponent<TransformComponent>();
+                                 transform.Rotation = {x, y, z};
+                                 MoveBody(*scene, handle, transform);
                              }
                          });
 

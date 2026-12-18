@@ -102,6 +102,22 @@ UHE_API bool AddTorque(Scene& scene, u32 entity, const glm::vec3& torque);
 UHE_API bool SetLinearVelocity(Scene& scene, u32 entity, const glm::vec3& velocity);
 /// @brief Sets the world-space spin outright (rad/s), waking the body.
 UHE_API bool SetAngularVelocity(Scene& scene, u32 entity, const glm::vec3& velocity);
+/**
+ * @brief Moves the body to a world-space pose at once, waking it, and its
+ * transform with it, so a ray or a script this tick already sees it there.
+ * A teleport: it keeps its velocity and pushes nothing on the way.
+ */
+UHE_API bool SetBodyPose(Scene& scene, u32 entity, const glm::vec3& position, const glm::quat& rotation);
+
+// Physical properties for domain randomization. They last until the run
+// ends: SimSession::Reset plays a fresh copy of the scene as loaded.
+
+/// @brief Scales a dynamic body's mass and inertia together to \p mass (kg).
+UHE_API bool SetBodyMass(Scene& scene, u32 entity, float mass);
+UHE_API bool SetBodyFriction(Scene& scene, u32 entity, float friction);
+UHE_API bool SetBodyRestitution(Scene& scene, u32 entity, float restitution);
+/// @brief The world's gravity and the IMUs' reference for it (m/s^2).
+UHE_API void SetGravity(Scene& scene, const glm::vec3& gravity);
 
 /// @brief What an IMU fixed to the body reads, in the body's frame.
 struct ImuReading
