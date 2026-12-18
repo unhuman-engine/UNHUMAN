@@ -101,8 +101,10 @@ jobs:
             # Lua raises errors with setjmp/longjmp, which TSan cannot follow
             # ("can't find longjmp buf" on the first script error). The script
             # VM is main-thread only by contract, so TSan has nothing to check
-            # there; ASan still runs the scripting harness.
-            EXCLUDE=(-E '^scripting$')
+            # there; ASan still runs the scripting harness. The crash harness
+            # checks that a probe dies of its SIGSEGV; under TSan, which
+            # intercepts signals, the probe exits normally instead. ASan runs it.
+            EXCLUDE=(-E '^(scripting|crash)$')
           else
             export ASAN_OPTIONS="detect_leaks=1:detect_stack_use_after_return=1"
             # Process-lifetime vendor tables only; see the file for each entry.
