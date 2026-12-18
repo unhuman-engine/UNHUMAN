@@ -177,6 +177,11 @@ here. Follow them; if a rule is wrong, change it here first.
 
 ## Physics for robots
 
+- **Jolt is built `CROSS_PLATFORM_DETERMINISTIC`.** Without it Jolt compiles
+  itself with `/fp:fast` on MSVC while the engine's code, which inlines Jolt's
+  math headers, does not; every constraint diverged on Windows only (pendulums
+  spun up, motors and encoders read nonsense) and Linux CI saw nothing. Do not
+  turn it off for speed without running the unit tests on Windows.
 - **Joints are built from the poses at Play start.** `Physics::CreateJoints`
   runs after the bodies exist; `Joint3DComponent::Anchor`/`Axis` are in the
   entity's space and encoders read from that starting pose. A joint is torn
