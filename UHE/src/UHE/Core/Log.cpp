@@ -36,13 +36,17 @@ protected:
         spdlog::memory_buf_t formatted;
         formatter_->format(msg, formatted);
 
+        // spdlog ends the line with the platform's eol, "\r\n" on Windows; the
+        // crash report writes plain '\n' lines, so the text is stored with one.
+        size_t text = formatted.size();
+        while (text > 0 && (formatted[text - 1] == '\n' || formatted[text - 1] == '\r'))
+            --text;
         const u64 index = s_RecentCount.load(std::memory_order_relaxed);
         char* line = s_RecentLines[index % kRecentLines];
-        const size_t length = std::min(formatted.size(), kRecentLineBytes - 1);
+        const size_t length = std::min(text, kRecentLineBytes - 2);
         std::memcpy(line, formatted.data(), length);
-        if (length < formatted.size())
-            line[length - 1] = '\n';
-        line[length] = '\0';
+        line[length] = '\n';
+        line[length + 1] = '\0';
         s_RecentCount.store(index + 1, std::memory_order_release);
     }
 
