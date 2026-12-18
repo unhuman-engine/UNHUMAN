@@ -1,5 +1,13 @@
 #include "uhepch.h"
 #include "ScriptEngine.h"
+#include <GLFW/glfw3.h>
+#include <array>
+#include <box2d/box2d.h>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <new>
+#include <system_error>
 #include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Core/Log.h"
 #include "UHE/Core/SplitMix64.h"
@@ -14,14 +22,7 @@
 // sol2 is a large template library: it is included here and nowhere else, so no
 // engine header and no other translation unit pays for it.
 #define SOL_ALL_SAFETIES_ON 1
-#include <GLFW/glfw3.h>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <fstream>
-#include <new>
 #include <sol/sol.hpp>
-#include <system_error>
 
 namespace UHE
 {
@@ -405,11 +406,18 @@ std::string DescribeEntity(Scene& scene, entt::entity handle)
     return "<entity>";
 }
 
-/// A running 3D body puts its entity back where the body is on the next tick:
+/// A running body puts its entity back where the body is on the next tick:
 /// a script that moves the entity moves the body with it.
 void MoveBody(Scene& scene, entt::entity handle, const TransformComponent& transform)
 {
     Physics::SetBodyPose(scene, static_cast<u32>(handle), transform.Translation, glm::quat(transform.Rotation));
+    const auto* rb2d = scene.GetRegistry().try_get<RigidBody2DComponent>(handle);
+    if (rb2d != nullptr && b2Body_IsValid(rb2d->RuntimeBody))
+    {
+        b2Body_SetTransform(rb2d->RuntimeBody, {transform.Translation.x, transform.Translation.y},
+                            b2MakeRot(transform.Rotation.z));
+        b2Body_SetAwake(rb2d->RuntimeBody, true);
+    }
 }
 } // namespace
 

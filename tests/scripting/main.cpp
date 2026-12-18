@@ -584,6 +584,27 @@ end
               "SetPosition moves a resting body, which then falls from where it was put");
         ScriptEngine::Get().OnSceneStop(*scene);
         scene->OnRuntimeStop();
+
+        // The same for a 2D body, which the tick reads back whether it moved or not.
+        Ref<Scene> flat = CreateRef<Scene>();
+        Entity ground = flat->CreateEntity("Ground");
+        ground.GetComponent<TransformComponent>().Translation = {0.0f, -0.5f, 0.0f};
+        ground.AddComponent<RigidBody2DComponent>();
+        ground.AddComponent<BoxColliderComponent>().Size = {5.0f, 0.5f};
+        Entity crate = SpawnScripted(*flat, "Crate", script);
+        crate.GetComponent<TransformComponent>().Translation = {0.0f, 0.5f, 0.0f};
+        crate.AddComponent<RigidBody2DComponent>().Type = RigidBody2DComponent::BodyType::Dynamic;
+        crate.AddComponent<BoxColliderComponent>();
+        Entity flatReport = flat->CreateEntity("Report");
+        flatReport.AddComponent<UITextComponent>();
+        Start(*flat);
+        Step(*flat, 1.0f / 120.0f, 123);
+        std::istringstream flatFields(flatReport.GetComponent<UITextComponent>().Text);
+        const bool flatParsed = static_cast<bool>(flatFields >> x >> y);
+        check(flatParsed && std::abs(x - 1.0f) < 1e-3f && y > 3.9f && y < 4.0f,
+              "SetPosition moves a 2D body the same way");
+        ScriptEngine::Get().OnSceneStop(*flat);
+        flat->OnRuntimeStop();
     }
 
     section("contact hooks");
